@@ -48,6 +48,7 @@ const state = {
   selected: null,
   refreshing: false,
   filter: "all",
+  view: "normal",     // "normal" | "cruce": orden dentro de cada grupo
   chartRange: 252,
 
   chart: null, priceSeries: null, fastSeries: null, slowSeries: null,
@@ -185,7 +186,11 @@ function renderWatchlist() {
   }
   const visible = state.tickers.filter(d => state.filter === "all" || (state.filter === "near" ? isNear(d) : !d.error && d.regime === state.filter));
   if (!visible.length) { el.innerHTML = '<div class="empty">No hay activos en este filtro.<br>Prueba con Todos.</div>'; return; }
-  const sections = WatchlistGroups.bucket(visible, state.groups);
+  // El orden por próximo cruce se aplica ANTES de repartir en grupos: bucket()
+  // conserva el orden de entrada, así que los grupos del usuario (FANGS, etc.)
+  // quedan igual y solo se reordenan sus tickers por dentro.
+  const ordered = state.view === "cruce" ? [...visible].sort(byNextCross) : visible;
+  const sections = WatchlistGroups.bucket(ordered, state.groups);
   for (const section of sections) {
     // "Sin categoría" solo se muestra si tiene tickers; un grupo real se
     // muestra aunque esté vacío (recién creado, o vacío por el filtro
@@ -208,6 +213,45 @@ function renderWatchlist() {
     for (const d of section.items) body.appendChild(buildCard(d));
   }
 }
+// Próximo cruce según lo que ya calcula el backend: régimen Golden con medias
+// convergiendo -> el próximo cruce será bajista (Death); régimen Death
+// convergiendo -> alcista (Golden). Sin estimación (medias que se separan o
+// más de 250 sesiones) = sin cruce a la vista.
+function crossKind(d) {
+  if (d.error) return "error";
+  if (d.est_sessions_to_cross == null) return "none";
+  return d.regime === "golden" ? "bearish" : "bullish";
+}
+const CROSS_KIND_RANK = { bearish: 0, bullish: 1, none: 2, error: 3 };
+
+// Primero los cruces bajistas próximos, luego los alcistas, luego sin cruce a
+// la vista; dentro de cada bloque, el más cercano arriba (y en "sin cruce" los
+// que convergen lento antes, con la brecha más chica primero).
+function byNextCross(a, b) {
+  const ka = crossKind(a), kb = crossKind(b);
+  if (ka !== kb) return CROSS_KIND_RANK[ka] - CROSS_KIND_RANK[kb];
+  if (ka === "bearish" || ka === "bullish") return a.est_sessions_to_cross - b.est_sessions_to_cross;
+  if (ka === "none") {
+    if (!!a.converging !== !!b.converging) return a.converging ? -1 : 1;
+    return Math.abs(a.gap_pct) - Math.abs(b.gap_pct);
+  }
+  return 0;
+}
+
+function etaChip(d) {
+  const kind = crossKind(d);
+  if (kind === "none") {
+    return d.converging
+      ? '<span class="eta no" title="Las medias convergen, pero el cruce tardaría más de 250 sesiones">&gt; 250 ses</span>'
+      : '<span class="eta no" title="Las medias se separan: sin cruce a la vista">sin cruce</span>';
+  }
+  const days = d.est_sessions_to_cross;
+  const txt = days < 1 ? "&lt;1" : Math.round(days);
+  const bearish = kind === "bearish";
+  const title = `Cruce ${bearish ? "bajista (Death)" : "alcista (Golden)"} estimado en ~${days < 1 ? "menos de 1" : Math.round(days)} sesiones al ritmo actual de convergencia`;
+  return `<span class="eta ${bearish ? "dn" : "up"}${days <= 5 ? " hot" : ""}" title="${title}">${bearish ? "▼" : "▲"} ~${txt} ses</span>`;
+}
+
 function buildCard(d) {
     const maLabel = state.maType.toUpperCase();
     const t = d.ticker;
@@ -240,7 +284,7 @@ function buildCard(d) {
           <span class="ticker">${t}</span>
           <span class="badge ${badgeClass}${d.fresh_cross ? " fresh" : ""}">${label}${d.fresh_cross ? " · ÚLTIMA SESIÓN" : ""}</span>
           <span class="sess-mini" title="Sesiones desde el último cruce">${d.sessions_since_cross != null ? "hace " + d.sessions_since_cross + " ses" : "—"}</span>
-          <span class="gap-mini ${badgeClass}" title="Brecha entre medias">${d.gap_pct >= 0 ? "+" : ""}${d.gap_pct.toFixed(2)}%</span>
+          <span class="gap-mini ${badgeClass}" title="Brecha entre medias">${etaChip(d)}${d.gap_pct >= 0 ? "+" : ""}${d.gap_pct.toFixed(2)}%</span>
           <span class="price">${d.price.toFixed(2)}</span>
           <button class="remove" title="Quitar de la lista" data-t="${t}">×</button>
         </div>
@@ -587,6 +631,16 @@ document.querySelectorAll("[data-filter]").forEach(button => button.addEventList
   document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === button));
   renderWatchlist();
 }));
+function setView(view) {
+  state.view = view === "cruce" ? "cruce" : "normal";
+  document.getElementById("view-select").value = state.view;
+  try { localStorage.setItem("cross-monitor:cross-view", state.view); } catch { /* sin localStorage: solo no se recuerda */ }
+}
+document.getElementById("view-select").addEventListener("change", e => {
+  setView(e.target.value);
+  renderWatchlist();
+});
+try { setView(localStorage.getItem("cross-monitor:cross-view")); } catch { setView("normal"); }
 document.querySelectorAll("[data-range]").forEach(button => button.addEventListener("click", () => {
   state.chartRange = Number(button.dataset.range);
   document.querySelectorAll("[data-range]").forEach(b => b.classList.toggle("active", b === button));
