@@ -158,9 +158,13 @@ dependencias por separado:
    `Iniciar Cross Monitor.bat` oculto (`objShell.Run ..., 0, False`), que a
    su vez crea/activa `.venv314` la primera vez que corre (con reintento a
    versiones sin pin si falla la instalación de `pydantic-core`, típico en
-   Python muy nuevo sin toolchain de Rust) y arranca el servidor.
+   Python muy nuevo sin toolchain de Rust) y arranca el servidor. La interfaz
+   queda en `http://127.0.0.1:18765` (no 8080: ese puerto lo ocupan
+   contenedores Docker/WSL y otros proyectos, y en Windows varios programas
+   podían escuchar el mismo puerto a la vez; tampoco `localhost`, que puede
+   resolver a IPv6). Un segundo doble clic solo reabre el navegador.
 3. **Detener**: `Detener Cross Monitor.bat` mata los procesos en los
-   puertos 8000/8080.
+   puertos 8000/18765.
 4. Datos (`AUTH_TOKEN`, base SQLite) en `%LOCALAPPDATA%\CrossMonitor`.
 
 ## Cloudflare Tunnel

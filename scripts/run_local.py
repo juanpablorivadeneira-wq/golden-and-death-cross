@@ -6,7 +6,7 @@ Uso:
     pip install -r backend/requirements.txt
     python scripts/run_local.py
 
-Luego abrir: http://localhost:8080
+Luego abrir: http://127.0.0.1:18765  (no "localhost": puede resolver a IPv6 y chocar con otros servicios)
 
 Variables de entorno (opcionales, mismas que .env): AUTH_TOKEN,
 VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_CLAIM_EMAIL, TWELVE_DATA_KEY,
@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -24,7 +25,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND_PORT = 8000
-FRONTEND_PORT = 8080
+# No 8080: es el puerto por defecto de medio mundo (contenedores Docker, WSL,
+# otros proyectos) y, en Windows, varios programas pueden quedar escuchando el
+# mismo puerto a la vez -- el navegador terminaba hablando con el que no era.
+FRONTEND_PORT = 18765
 FRONTEND_DIR = os.path.join(ROOT, "frontend", "public")
 BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
 
@@ -163,19 +167,68 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    """En Windows, con SO_REUSEADDR (el valor por defecto de http.server) varios
+    procesos pueden escuchar el mismo puerto a la vez y el sistema reparte las
+    conexiones entre ellos. Con uso exclusivo, si el puerto está ocupado el
+    arranque falla con un error claro en vez de compartirlo en silencio."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def open_browser_when_ready(url: str) -> None:
+    """Espera a que el backend responda antes de abrir el navegador -- con un
+    tiempo fijo (antes, 1.5s), si el backend tarda más en arrancar (import de
+    yfinance/apscheduler, primera vez que se crea la base), la página carga
+    y pide autenticarse contra un backend que todavía no está arriba: el
+    proxy devuelve 502, la app lo interpreta como "sin token válido" y
+    muestra la pantalla de acceso aunque el token configurado sea correcto.
+    Mismo patrón que `desktop/app_entry.py`."""
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(BACKEND_URL + "/api/health", timeout=1)
+            webbrowser.open(url)
+            return
+        except Exception:
+            time.sleep(0.5)
+    webbrowser.open(url)  # no respondió en 30s: igual lo abrimos, mejor que nada
+
+
 def main() -> None:
+    # 127.0.0.1 y no "localhost": en Windows "localhost" resuelve primero a IPv6
+    # (::1), y si otro programa publica el mismo puerto en IPv6, el navegador
+    # termina hablando con ese otro servicio y no con este.
+    url = f"http://127.0.0.1:{FRONTEND_PORT}/"
+
+    # Segundo doble clic en el ícono: ya hay un Cross Monitor corriendo, así que
+    # solo se abre el navegador. Dos copias a la vez compartían el puerto y se
+    # repartían las conexiones. Se pregunta POR EL PUERTO DE LA INTERFAZ (pasa
+    # por el proxy hasta el backend), no solo al backend: una copia vieja que
+    # sirviera la interfaz en otro puerto (8080) no cuenta como "ya corriendo".
+    try:
+        urllib.request.urlopen(url + "api/health", timeout=1)
+        print("Cross Monitor ya está corriendo; abriendo el navegador.")
+        webbrowser.open(url)
+        return
+    except Exception:
+        pass
+
     load_dotenv()
     os.environ.setdefault("AUTH_TOKEN", DEV_AUTH_TOKEN)
     print("Acceso local automático habilitado")
 
     threading.Thread(target=start_backend, daemon=True).start()
 
-    url = f"http://localhost:{FRONTEND_PORT}/"
     print(f"Cross Monitor: {url}")
     print("Ctrl+C para detener.")
-    threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    threading.Thread(target=open_browser_when_ready, args=(url,), daemon=True).start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", FRONTEND_PORT), Handler)
+    server = ExclusiveServer(("127.0.0.1", FRONTEND_PORT), Handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
