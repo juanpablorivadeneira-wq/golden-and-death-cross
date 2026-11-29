@@ -5,18 +5,17 @@ Panel de Golden/Death Cross con filtros, convergencia, gráfico por rangos e his
 Además del monitor de cruces, incluye dos páginas más sobre la misma watchlist compartida (y los mismos grupos de organización, ver "Grupos de watchlist" abajo):
 
 - **Radar MA 200** (`/radar200.html`): distancia de cada ticker a su media de 200 sesiones (SMA/EMA), con tendencia de la media y gráfico de precio vs. media.
-- **Análisis Fundamental** (`/fundamentals.html`): métricas de valoración/deuda/rentabilidad/crecimiento/caja/tamaño vía yfinance, cada una con una explicación en lenguaje simple y una mini-tendencia trimestral cuando hay datos suficientes (ingresos, utilidad neta, márgenes, ROE, deuda/patrimonio, current ratio). Incluye 4 semáforos por ticker:
-  - **Salud Fundamental**: puntaje +1/-1 por señal (márgenes, ROE, crecimiento, deuda, liquidez, PEG), con vetos de solvencia sector-aware que impiden un veredicto "Saludable" si hay pérdidas netas, deuda extrema (fuera de sectores donde es normal del negocio) o caja libre negativa no explicada por inversión.
-  - **Consenso de Analistas**: recomendación promedio + anillo con el desglose real de analistas (compra/mantener/vender) del período más reciente.
-  - **Precio Objetivo**: % de potencial vs. el precio objetivo promedio de analistas.
-  - **Análisis Técnico**: medidor de aguja (venta fuerte → compra fuerte) calculado con las mismas barras diarias del motor de cruces — 12 señales de medias móviles (SMA/EMA en 6 períodos) + RSI(14), MACD(12,26,9), Estocástico(14,3,3) y CCI(20). Es una versión propia y simplificada del "Technical Rating" de TradingView, no una réplica exacta.
+- **Análisis Fundamental** (`/fundamentals.html`): métricas de valoración/deuda/rentabilidad/crecimiento/caja/tamaño vía yfinance, cada una con una explicación en lenguaje simple y una mini-tendencia trimestral cuando hay datos suficientes (ingresos, utilidad neta, márgenes, ROE, deuda/patrimonio, current ratio). Arriba de la ficha:
+  - **Revisión básica**: tres comprobaciones con su dato — ¿pierde dinero?, ¿deuda mayor a 200 % del patrimonio (fuera de los sectores donde es normal)?, ¿quema caja (flujo libre y operativo negativos)? No hay nota ni veredicto.
+  - **Analistas**: recomendación, conteo y precio objetivo medio, como referencia y sin puntaje.
+  - El **flujo de caja libre** se calcula de los estados financieros (operativo − inversión, últimos 4 trimestres); no se usa el campo de Yahoo, que no cuadra con ellos.
 
-Estos semáforos son apoyo para la lectura, no asesoría financiera ni una señal de compra/venta automática.
+Es apoyo para la lectura, no asesoría financiera ni una señal de compra o venta. El porqué de esta forma está en [docs/DECISIONES.md](docs/DECISIONES.md) (D11).
 
 ## Documentación del estado actual
 
-- [Estado del proyecto](ESTADO_DEL_PROYECTO.md): funciones, ejecución, validaciones y pendientes, actualizado al 17 de septiembre de 2026.
-- [Informe de ampliación fundamental](INFORME_ANALISIS_FUNDAMENTAL.md): métricas avanzadas con explicaciones desplegables, histórico anual, calculadora WACC, escenarios editables e informe local descargable.
+- [Decisiones vigentes](docs/DECISIONES.md): lo que rige hoy.
+- [Estado del proyecto](ESTADO_DEL_PROYECTO.md) e [Informe de ampliación fundamental](INFORME_ANALISIS_FUNDAMENTAL.md): fotos del 17 de septiembre de 2026. Describen semáforos, calculadora WACC, escenarios e informe local que ya no existen (D11).
 
 La sección **Investigación fundamental** está debajo de las métricas básicas. Sus cálculos y generación de informes no consumen tokens de IA. El análisis cualitativo automático con IA no está conectado. Los datos o modelos aún no disponibles se identifican expresamente; el informe detalla los límites.
 
@@ -62,9 +61,11 @@ Cloudflare Tunnel ──► Synology (Docker)
 backend/    API, motor de cruces, scheduler, web push, tests
   app/engine.py        medias móviles, cruces (Cross Monitor)
   app/radar200.py      distancia/tendencia a la MA 200 (Radar MA 200)
-  app/fundamentals.py  métricas + semáforos vía yfinance (Análisis Fundamental)
+  app/fundamentals.py  métricas, revisión básica y analistas vía yfinance (Análisis Fundamental)
+  app/sec_edgar.py     EPS de 10 años y flujo de caja de los informes oficiales (SEC EDGAR)
+  app/cache.py         copia en disco de lo descargado (cache.db, fuera de los respaldos)
   app/fundamental_research.py métricas avanzadas e histórico anual
-  app/technical.py     medidor técnico (medias + osciladores) desde las barras diarias
+  app/technical.py     medidor técnico (medias + osciladores); sin uso en pantalla desde D11
 frontend/   PWA estática (nginx) con proxy /api → backend
   public/index.html         Cross Monitor
   public/radar200.html      Radar MA 200
@@ -124,9 +125,9 @@ Todos los endpoints exigen el header `X-Auth-Token` excepto `/api/health`.
 | POST | /api/watchlist/groups/{name}/move | Reordenar grupo (`direction`: up/down) |
 | GET | /api/quotes/{ticker}/ohlc | OHLC 5 años + MAs + cruces históricos |
 | GET | /api/radar200 | Distancia/tendencia a la MA 200 de toda la watchlist, o detalle de un ticker (`?ticker=`) |
-| GET | /api/fundamentals/{ticker} | Métricas, 4 semáforos e investigación anual (`research`); `?refresh=true` fuerza recálculo, evita la caché de 5 min |
+| GET | /api/fundamentals/{ticker} | Métricas, revisión básica (`checks`), analistas (`analysts`) e histórico anual (`research`); `?refresh=true` vuelve a bajar todo |
 | GET | /api/alerts | Historial persistente de alertas |
-| POST | /api/scan | Ejecutar revisión manual de la watchlist |
+| POST | /api/scan | Revisar la watchlist con los precios guardados; `?refresh=true` los baja de nuevo |
 | GET/PUT | /api/settings | Tipo de MA (ema/sma) y períodos |
 | GET | /api/push/vapid-public-key | Clave pública para suscribirse |
 | POST | /api/push/subscribe | Registrar suscripción push |
@@ -202,6 +203,8 @@ HTTPS es obligatorio: iOS solo permite service workers y push sobre HTTPS.
 | VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY | — | Claves Web Push (`scripts/generate_vapid.py`) |
 | VAPID_CLAIM_EMAIL | admin@example.com | Contacto del claim VAPID |
 | TWELVE_DATA_KEY | vacío | Si se define, se usa Twelve Data en vez de Yahoo |
+| SEC_EDGAR | true | Completar la ficha fundamental con los informes de la SEC |
+| SEC_USER_AGENT | CrossMonitor/1.0 (uso personal) | Cómo se identifica el programa ante la SEC |
 | SCAN_DAILY | true | Revisión de lunes a viernes a las 17:00 de Nueva York |
 | SCAN_INTERVAL_MIN | 0 | Intervalo adicional desactivado; solo aplica con SCAN_DAILY=false |
 | SCAN_MARKET_HOURS_ONLY | false | Solo escanear lun-vie 13-22 UTC |
@@ -220,9 +223,10 @@ Las decisiones vigentes (estructura, base de datos, qué se midió y qué se des
   contra el último régimen persistido en SQLite; el primer escaneo solo
   registra el régimen (no notifica), evitando una ráfaga de falsas alertas
   al arrancar.
-- **Caché de datos**: 5 minutos por ticker en memoria del backend. La UI
-  también cachea las series OHLC 5 minutos para no repetir descargas al
-  cambiar de ticker.
+- **Caché de datos**: lo descargado se guarda en memoria y en `cache.db`
+  (junto a la base). Con el mercado abierto vale 5 minutos; lo bajado tras el
+  cierre vale hasta la siguiente apertura (D12). La UI también cachea las
+  series OHLC 5 minutos para no repetir descargas al cambiar de ticker.
 - **Auth mínima**: un token compartido en header, guardado en IndexedDB.
   Para endurecer más, poner Cloudflare Access delante del subdominio.
 - **Un solo puerto expuesto** en producción (frontend); el backend solo es
@@ -245,12 +249,6 @@ Las decisiones vigentes (estructura, base de datos, qué se midió y qué se des
   deuda/patrimonio, current ratio) — a esos les alcanzan los mismos ~5
   trimestres porque numerador y denominador salen del mismo estado
   financiero, no de una serie de precio.
-- **Medidor técnico propio, no un dato de terceros**: el "Análisis Técnico"
-  no viene de ningún proveedor — se calcula en el momento a partir de las
-  mismas barras diarias que ya usa el motor de cruces (medias móviles +
-  RSI/MACD/Estocástico/CCI), como una versión simplificada y documentada
-  del "Technical Rating" de TradingView, no una réplica de su metodología
-  exacta (esa combina ~26 indicadores propietarios).
 - **Cache-busting manual (`?v=N`)**: `styles.css`, `app.js`, `radar200.js`,
   `fundamentals.js` y `groups.js` se referencian con un número de versión en
   la URL en las tres páginas HTML; hay que subirlo a mano en cada archivo

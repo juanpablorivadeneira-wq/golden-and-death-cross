@@ -34,22 +34,18 @@ def test_aligned_annual_calculations_and_dates():
     assert m["fcfYield"]["value"] == .05
     assert m["fcfPayout"]["value"] == .25
     assert m["conversion"]["value"] == 1
-    assert m["cagr5"]["value"] == pytest.approx(.1, abs=.0001)
+    # Sin casillas que nunca tienen dato (CAGR 5 años, WACC, Altman…): solo lo que se calcula.
+    assert not {"cagr5", "wacc", "spread", "altman", "epsForward", "buyback3"} & set(m)
+    assert "scenario" not in result
     assert m["roic"]["period"] == "2024-12-31"
     assert all(m["explanation"] and m["source"].startswith("https://") for m in m.values())
 
 
-def test_currency_mismatch_blocks_price_to_cashflow_and_eps_model():
+def test_currency_mismatch_blocks_price_to_cashflow():
     info=fixture();info["financialCurrency"]="EUR"
     result=build(info,"TEST");m=metrics(result)
     assert m["priceFcf"]["value"] is None
     assert m["fcfYield"]["value"] is None
-    assert result["scenario"]["eps"] is None
-
-
-def test_short_history_is_not_five_year_cagr():
-    info=fixture();del info["_annual"]["income_stmt"]["2019-12-31"]
-    assert metrics(build(info,"TEST"))["cagr5"]["value"] is None
 
 
 def test_missing_capex_is_not_assumed_zero():
@@ -64,7 +60,6 @@ def test_bank_does_not_get_generic_roic_or_debt_model():
     result=build(info,"BANK");m=metrics(result)
     assert m["roic"]["condition"] == "No aplicable"
     assert m["debtEbitda"]["value"] is None
-    assert not result["scenario"]["applicable"]
 
 
 def test_fetch_missing_statements_and_invalid_denominators():

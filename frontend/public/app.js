@@ -118,14 +118,17 @@ function logAlert(text, type) {
 // ═══════════════════════════════════════════════════════
 //  ACTUALIZACIÓN
 // ═══════════════════════════════════════════════════════
-async function refreshAll() {
+// Al abrir la app se usan los precios guardados mientras sigan vigentes (fuera del horario
+// de mercado no cambian). `force` es para el botón «Actualizar»: baja todo de nuevo.
+async function refreshAll(opts) {
+  const force = !!(opts && opts.force === true);
   if (state.refreshing) return;
   state.refreshing = true;
   document.getElementById("refresh-btn").disabled = true;
   const statusEl = document.getElementById("status-text");
   statusEl.textContent = "Consultando watchlist…";
   try {
-    const scan = await api("/scan", { method: "POST" });
+    const scan = await api(force ? "/scan?refresh=true" : "/scan", { method: "POST" });
     if (scan.errors) logAlert(`${scan.errors} activo(s) no pudieron revisarse. Consulta el estado de cada tarjeta.`);
     const data = await api("/watchlist");
     state.groups = await WatchlistGroups.list(watchlistApi).catch(() => state.groups);
@@ -239,7 +242,7 @@ function buildCard(d) {
   top.append(dot, mk("span", "ticker", t));
   if (d.error) {
     const retry = mk("button", "retry", "Reintentar"); retry.type = "button";
-    retry.addEventListener("click", (ev) => { ev.stopPropagation(); refreshAll(); });
+    retry.addEventListener("click", (ev) => { ev.stopPropagation(); refreshAll({ force: true }); });
     top.append(retry);
   } else {
     const since = d.fresh_cross ? "cruzó en la última sesión" : d.sessions_since_cross != null ? `hace ${d.sessions_since_cross} ses` : "";
@@ -595,7 +598,7 @@ document.querySelectorAll("[data-range]").forEach(button => button.addEventListe
 document.getElementById("add-btn").addEventListener("click", addTicker);
 WatchlistEdit.bindToggle(document.getElementById("watchlist"), document.getElementById("edit-btn"));
 document.getElementById("ticker-input").addEventListener("keydown", e => { if (e.key === "Enter") addTicker(); });
-document.getElementById("refresh-btn").addEventListener("click", refreshAll);
+document.getElementById("refresh-btn").addEventListener("click", () => refreshAll({ force: true }));
 document.getElementById("ma-type").addEventListener("change", async e => {
   try {
     await api("/settings", { method: "PUT", body: JSON.stringify({ ma_type: e.target.value }) });

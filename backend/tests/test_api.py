@@ -192,39 +192,29 @@ def test_radar_single_ticker_includes_group(client):
     assert result.json()["item"]["group"] == "FANGS"
 
 
-def test_fundamentals_endpoint_merges_technical_semaphore(client):
+def test_fundamentals_endpoint_no_trae_semaforo_tecnico(client):
+    # El medidor técnico salió de esta pestaña: mezclaba medias y osciladores con datos
+    # de la empresa y contradecía a los demás sin explicación.
     from app import fundamentals
 
-    fake_analysis = {
-        "ticker": "AAPL", "error": None, "is_fund": False, "sector": "Technology",
-        "semaphores": {
-            "health": {"level": "green", "label": "Saludable", "detail": "", "score": 8},
-            "analyst_consensus": {"level": "green", "label": "Comprar", "analysts": 10, "score": 8, "breakdown": None},
-            "target_price": {"level": "green", "label": "+10%", "upside_pct": 0.1, "score": 7},
-        },
-        "blocks": [],
-    }
-    with patch.object(fundamentals, "analyze", return_value=fake_analysis), \
-         patch.object(market, "get_bars", return_value=fake_bars()):
+    ficha = {"ticker": "AAPL", "error": None, "is_fund": False, "checks": {}, "analysts": {}, "blocks": []}
+    with patch.object(fundamentals, "analyze", return_value=ficha), \
+         patch.object(market, "get_history", return_value=fake_bars()):
         result = client.get("/api/fundamentals/AAPL", headers=HEADERS)
     assert result.status_code == 200
-    tech = result.json()["semaphores"]["technical"]
-    assert tech["level"] in ("strong_buy", "buy", "neutral", "sell", "strong_sell")
-    assert tech["color"] in ("green", "yellow", "red")
-    assert set(tech["moving_averages"]) >= {"level", "color", "label", "score"}
-    assert set(tech["oscillators"]) >= {"level", "color", "label", "score"}
+    assert "semaphores" not in result.json() and "technical" not in result.json()
 
 
 def test_fundamentals_endpoint_handles_missing_bars(client):
     from app import fundamentals
 
-    fake_analysis = {"ticker": "XXXX", "error": None, "is_fund": False, "sector": None,
-                     "semaphores": {"health": {}, "analyst_consensus": {}, "target_price": {}}, "blocks": []}
-    with patch.object(fundamentals, "analyze", return_value=fake_analysis), \
-         patch.object(market, "get_bars", side_effect=market.MarketError("sin datos")):
+    ficha = {"ticker": "XXXX", "error": None, "is_fund": False, "checks": {}, "analysts": {},
+             "blocks": [{"metrics": [{"key": "trailingPE", "display": "25.0"}]}]}
+    with patch.object(fundamentals, "analyze", return_value=ficha), \
+         patch.object(market, "get_history", side_effect=market.MarketError("sin datos")):
         result = client.get("/api/fundamentals/XXXX", headers=HEADERS)
-    assert result.status_code == 200
-    assert result.json()["semaphores"]["technical"]["level"] == "none"
+    assert result.status_code == 200                                  # sin precios solo falta el comparativo
+    assert result.json()["blocks"][0]["metrics"][0]["compare"] is None
 
 
 def test_fundamentals_endpoint_adds_pe_average_to_the_pe_row(client):
@@ -232,7 +222,6 @@ def test_fundamentals_endpoint_adds_pe_average_to_the_pe_row(client):
 
     fake_analysis = {
         "ticker": "AAPL", "error": None, "is_fund": False, "sector": "Technology",
-        "semaphores": {"health": {}, "analyst_consensus": {}, "target_price": {}},
         "pe_inputs": {"eps": {"2022-12-31": 5.0, "2023-12-31": 5.0, "2024-12-31": 5.0},
                       "trailing_eps": 5.0, "trailing_pe": 30.0},
         "blocks": [{"key": "valuation", "title": "Valoración", "metrics": [
@@ -240,7 +229,7 @@ def test_fundamentals_endpoint_adds_pe_average_to_the_pe_row(client):
             {"key": "priceToBook", "label": "P/B", "value": 4.0}]}],
     }
     with patch.object(fundamentals, "analyze", return_value=fake_analysis), \
-         patch.object(market, "get_bars", return_value=fake_bars()):
+         patch.object(market, "get_history", return_value=fake_bars()):
         metrics = client.get("/api/fundamentals/AAPL", headers=HEADERS).json()["blocks"][0]["metrics"]
     assert "compare" in metrics[0]            # la fila del P/E siempre lleva la clave (puede ser null)
     assert "compare" not in metrics[1]
@@ -248,10 +237,9 @@ def test_fundamentals_endpoint_adds_pe_average_to_the_pe_row(client):
 
 def test_un_fallo_del_pe_promedio_no_tumba_la_ficha(client):
     from app import fundamental_research, fundamentals
-    ficha = {"error": None, "pe_inputs": {}, "semaphores": {},
+    ficha = {"error": None, "pe_inputs": {},
              "blocks": [{"metrics": [{"key": "trailingPE", "display": "25.0"}]}]}
-    with patch.object(fundamentals, "analyze", return_value=ficha),          patch.object(market, "get_bars", return_value=fake_bars()),          patch.object(fundamental_research, "pe_vs_average", side_effect=ValueError("fecha rara")):
+    with patch.object(fundamentals, "analyze", return_value=ficha),          patch.object(market, "get_history", return_value=fake_bars()),          patch.object(fundamental_research, "pe_vs_average", side_effect=ValueError("fecha rara")):
         result = client.get("/api/fundamentals/AAPL", headers=HEADERS)
     assert result.status_code == 200
     assert result.json()["blocks"][0]["metrics"][0]["compare"] is None
-    assert result.json()["semaphores"]["technical"]["level"]

@@ -49,9 +49,11 @@ def alerts():
 
 
 @router.post("/scan")
-def scan_now():
+def scan_now(refresh: bool = False):
+    """`refresh=true` (el botón Actualizar) vuelve a bajar los precios aunque los
+    guardados sigan vigentes; al abrir la app se usan los guardados."""
     from .. import scheduler
-    return scheduler.scan_watchlist()
+    return scheduler.scan_watchlist(forzar=refresh)
 
 
 @router.get("/radar200")
@@ -147,43 +149,30 @@ def trullas_diagnostic(interval: str = "1d", ticker: str | None = None,
 @router.get("/fundamentals/{ticker}")
 def get_fundamentals(ticker: str, refresh: bool = False) -> dict:
     from concurrent.futures import ThreadPoolExecutor
-    from .. import fundamental_research, fundamentals, technical
+    from .. import fundamental_research, fundamentals
     ticker = ticker.strip().upper()
     # fundamentals.analyze (yfinance .info/recomendaciones/estados financieros)
-    # y market.get_bars (5 años de OHLC diario) no dependen entre sí -- en
+    # y market.get_history (10 años de cierres diarios) no dependen entre sí -- en
     # paralelo, el tiempo de espera es el máximo de los dos, no la suma.
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut_result = pool.submit(fundamentals.analyze, ticker, force=refresh)
-        fut_bars = pool.submit(market.get_bars, ticker, force=refresh)
+        fut_bars = pool.submit(market.get_history, ticker, force=refresh)
         result = fut_result.result()
         if result.get("error"):
             return result
-        # A diferencia de los semáforos fundamentales (que no aplican a ETFs), el
-        # medidor técnico se calcula solo con precio -- funciona igual para
-        # cualquier ticker con historial, ETFs incluidos.
+        # P/E de hoy contra su promedio: necesita el precio diario, que solo está acá.
+        # Es un dato de adorno: si falla (sin precios, dato raro de Yahoo) la ficha sigue sirviendo.
         try:
-            bars = fut_bars.result()
-            # P/E de hoy contra su promedio: necesita el precio diario, que solo está acá.
-            try:
-                compare = fundamental_research.pe_vs_average(result.get("pe_inputs"), bars)
-            except Exception:  # noqa: BLE001 — es un dato de adorno: sin él la ficha sigue sirviendo
-                logger.exception("%s: no se pudo calcular el P/E promedio", ticker)
-                compare = None
-            for block in result.get("blocks", []):
-                for metric in block["metrics"]:
-                    if metric["key"] == "trailingPE":
-                        metric["compare"] = compare
-            tech = technical.analyze(bars)
-            # El semáforo usa el resumen combinado (medias + osciladores) como
-            # nivel/score principal, y guarda el desglose de cada grupo para
-            # el detalle -- mismo patrón que "breakdown" en consenso de analistas.
-            result["semaphores"]["technical"] = {
-                **tech["summary"],
-                "moving_averages": tech["moving_averages"],
-                "oscillators": tech["oscillators"],
-            }
+            historial = fut_bars.result()
+            compare = fundamental_research.pe_vs_average(
+                result.get("pe_inputs"), historial, getattr(historial, "splits", None))
         except market.MarketError:
-            result["semaphores"]["technical"] = {
-                "level": "none", "label": "Sin datos", "score": None, "buy": 0, "sell": 0, "neutral": 0,
-                "moving_averages": None, "oscillators": None}
+            compare = None
+        except Exception:  # noqa: BLE001
+            logger.exception("%s: no se pudo calcular el P/E promedio", ticker)
+            compare = None
+        for block in result.get("blocks", []):
+            for metric in block["metrics"]:
+                if metric["key"] == "trailingPE":
+                    metric["compare"] = compare
     return result

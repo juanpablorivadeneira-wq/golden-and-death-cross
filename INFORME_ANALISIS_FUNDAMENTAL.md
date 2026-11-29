@@ -1,5 +1,7 @@
 # Informe de ampliación del análisis fundamental
 
+> Documento histórico (17 de septiembre de 2026). La pestaña Análisis Fundamental cambió después: sin semáforos, calculadora WACC, escenarios ni informe local. Lo vigente está en [docs/DECISIONES.md](docs/DECISIONES.md), D11.
+
 Fecha: 17 de septiembre de 2026.
 
 ## Resultado

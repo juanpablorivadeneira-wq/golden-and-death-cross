@@ -6,7 +6,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1] / "app"
 
 # Solo estos módulos hablan con SQLite; el resto pide los datos a db.py.
-CON_SQL = {"db", "migraciones", "respaldo"}
+CON_SQL = {"db", "migraciones", "respaldo", "cache"}
 # Cálculo puro: reciben datos y devuelven números. No leen la base ni salen a Internet,
 # así se pueden probar con datos fijos y un fallo de Yahoo no los alcanza.
 CALCULO_PURO = {"engine", "technical", "radar200", "fundamental_research", "models"}
@@ -50,7 +50,7 @@ def test_el_calculo_no_toca_base_ni_red():
 
 
 def test_la_capa_de_datos_no_depende_de_lo_que_la_usa():
-    for nombre in ("db", "respaldo", "migraciones"):
+    for nombre in ("db", "respaldo", "migraciones", "cache"):
         archivo = APP / f"{nombre}.py" if (APP / f"{nombre}.py").exists() else APP / nombre / "__init__.py"
         usados = importa(archivo)
         assert not usados & {"market", "engine", "scheduler", "push", "routers", "main", "fastapi"}, (nombre, usados)

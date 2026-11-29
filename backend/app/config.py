@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # Fuente de datos alternativa (opcional)
     twelve_data_key: str = ""
 
+    # SEC EDGAR: estados financieros oficiales de las empresas de EE. UU. (gratis, sin clave).
+    # La SEC pide que cada programa se identifique; no hace falta poner datos personales.
+    sec_edgar: bool = True
+    sec_user_agent: str = "CrossMonitor/1.0 (uso personal)"
+
     # Escaneo periódico
     scan_daily: bool = True
     scan_interval_min: int = 0

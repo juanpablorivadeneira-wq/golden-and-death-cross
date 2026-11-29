@@ -166,173 +166,54 @@ function renderList() {
   }
 }
 
-const SEM_LEVELS = ["green", "yellow", "red", "none"];
-
-// Medidor de aguja semicircular (venta fuerte -> compra fuerte) para el
-// resumen técnico -- trazo fino y degradé suave (saturado en las puntas,
-// apagado al centro/neutral), no bandas sólidas: la posición de la aguja ya
-// comunica el veredicto, así que el arco es solo una referencia de fondo.
-function polarPoint(cx, cy, r, angleDeg) {
-  const rad = (angleDeg * Math.PI) / 180;
-  return { x: (cx + r * Math.cos(rad)).toFixed(2), y: (cy - r * Math.sin(rad)).toFixed(2) };
-}
-let _techGaugeSeq = 0;
-function buildTechnicalGauge(score) {
-  if (score == null) return null;
-  const cx = 50, cy = 48, r = 40;
-  const gradId = `tech-gauge-grad-${_techGaugeSeq++}`;
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 100 54");
-  svg.setAttribute("class", "tech-gauge");
-  const defs = document.createElementNS(SVG_NS, "defs");
-  const grad = document.createElementNS(SVG_NS, "linearGradient");
-  grad.setAttribute("id", gradId);
-  grad.setAttribute("x1", "0%"); grad.setAttribute("y1", "0%"); grad.setAttribute("x2", "100%"); grad.setAttribute("y2", "0%");
-  for (const [offset, color] of [["0%", "#e5484d"], ["25%", "#f2babe"], ["50%", "#c8ccd1"], ["75%", "#b7ddc4"], ["100%", "#22c55e"]]) {
-    const stop = document.createElementNS(SVG_NS, "stop");
-    stop.setAttribute("offset", offset); stop.setAttribute("stop-color", color);
-    grad.append(stop);
+// Las tres revisiones básicas (ganancias, deuda, caja): cada una con su dato. No hay
+// nota ni veredicto -- pasar las tres solo dice que no hay una alarma evidente.
+const CHECK_ICON = { ok: "✓", alert: "!", note: "i", unknown: "–" };
+function renderChecks(container, checks) {
+  const art = document.createElement("article"); art.className = `checks ${checks.level}`;
+  const head = document.createElement("div"); head.className = "checks-head";
+  const title = document.createElement("span"); title.className = "checks-title"; title.textContent = "Revisión básica";
+  const verdict = document.createElement("strong"); verdict.className = "checks-verdict"; verdict.textContent = checks.label;
+  head.append(title, verdict);
+  const list = document.createElement("ul"); list.className = "checks-list";
+  for (const item of checks.items) {
+    const li = document.createElement("li"); li.className = `check ${item.state}`;
+    const icon = document.createElement("i"); icon.textContent = CHECK_ICON[item.state] || "–"; icon.setAttribute("aria-hidden", "true");
+    const name = document.createElement("b"); name.textContent = item.title;
+    const text = document.createElement("span"); text.textContent = item.text;
+    li.append(icon, name, text);
+    list.append(li);
   }
-  defs.append(grad);
-  const p0 = polarPoint(cx, cy, r, 180), p1 = polarPoint(cx, cy, r, 0);
-  const arc = document.createElementNS(SVG_NS, "path");
-  arc.setAttribute("d", `M ${p0.x} ${p0.y} A ${r} ${r} 0 0 1 ${p1.x} ${p1.y}`);
-  arc.setAttribute("stroke", `url(#${gradId})`);
-  arc.setAttribute("stroke-width", "3");
-  arc.setAttribute("fill", "none");
-  arc.setAttribute("stroke-linecap", "round");
-  const angle = 180 - ((score - 1) / 9) * 180;
-  const tip = polarPoint(cx, cy, r - 12, angle);
-  const needle = document.createElementNS(SVG_NS, "line");
-  needle.setAttribute("x1", cx); needle.setAttribute("y1", cy);
-  needle.setAttribute("x2", tip.x); needle.setAttribute("y2", tip.y);
-  needle.setAttribute("class", "tech-needle");
-  needle.setAttribute("stroke-width", "1.5");
-  needle.setAttribute("stroke-linecap", "round");
-  const hub = document.createElementNS(SVG_NS, "circle");
-  hub.setAttribute("cx", cx); hub.setAttribute("cy", cy); hub.setAttribute("r", "2.5");
-  hub.setAttribute("class", "tech-needle-hub");
-  svg.append(defs, arc, needle, hub);
-  return svg;
-}
-
-// El color de la celda activa SIEMPRE viene del "level" ya calculado por el
-// backend para este semáforo, nunca de la posición del número en la escala:
-// así el color del medidor nunca puede contradecir el veredicto grande de la
-// tarjeta (antes, un score=7 se pintaba amarillo por posición fija aunque el
-// veredicto real fuera "Comprar"/verde).
-function renderGauge(score, level) {
-  if (score == null || !Number.isFinite(score)) return null;
-  const gauge = document.createElement("div"); gauge.className = "sem-gauge";
-  const heading = document.createElement("div"); heading.className = "score-heading";
-  const label = document.createElement("span"); label.textContent = "Puntuación del modelo";
-  const number = document.createElement("strong"); number.textContent = `${score}/10`;
-  heading.append(label, number);
-  const track = document.createElement("div"); track.className = "score-track";
-  track.setAttribute("role", "meter"); track.setAttribute("aria-label", "Puntuación del modelo");
-  track.setAttribute("aria-valuemin", "1"); track.setAttribute("aria-valuemax", "10"); track.setAttribute("aria-valuenow", String(score));
-  const bands = document.createElement("div"); bands.className = "score-bands";
-  const labels = document.createElement("div"); labels.className = "score-labels";
-  for (let i = 0; i < 5; i++) {
-    const band = document.createElement("span"); band.className = `score-band band-${i}`;
-    const tick = document.createElement("span"); tick.className = `band-${i}`;
-    tick.textContent = `${i * 2 + 1}–${i * 2 + 2}`;
-    bands.append(band); labels.append(tick);
-  }
-  const marker = document.createElement("span"); marker.className = "score-marker";
-  marker.style.left = `${Math.max(2, Math.min(98, ((score - 1) / 9) * 100))}%`;
-  marker.setAttribute("aria-hidden", "true");
-  track.append(bands, marker); gauge.append(heading, track, labels); return gauge;
-}
-
-const CONSENSUS_LEGEND = [
-  ["strong_buy", "Comprar fuerte", "green"],
-  ["buy", "Comprar", "green"],
-  ["hold", "Mantener", "yellow"],
-  ["sell", "Vender", "red"],
-  ["strong_sell", "Vender fuerte", "red"],
-];
-
-function buildConsensusRing(breakdown) {
-  const { strong_buy = 0, buy = 0, hold = 0, sell = 0, strong_sell = 0 } = breakdown;
-  const total = strong_buy + buy + hold + sell + strong_sell;
-  if (!total) return null;
-  const buyPct = ((strong_buy + buy) / total) * 100;
-  const holdPct = (hold / total) * 100;
-  const ring = document.createElement("div"); ring.className = "consensus-ring";
-  ring.style.background = `conic-gradient(var(--ok) 0 ${buyPct}%, var(--gold) ${buyPct}% ${buyPct + holdPct}%, var(--death) ${buyPct + holdPct}% 100%)`;
-  const center = document.createElement("div"); center.className = "consensus-ring-center";
-  const num = document.createElement("strong"); num.textContent = total;
-  const lbl = document.createElement("span"); lbl.textContent = total === 1 ? "analista" : "analistas";
-  center.append(num, lbl);
-  ring.append(center);
-  return ring;
-}
-
-function buildConsensusLegend(breakdown) {
-  const legend = document.createElement("div"); legend.className = "consensus-legend";
-  for (const [key, text, cls] of CONSENSUS_LEGEND) {
-    const row = document.createElement("span"); row.className = "consensus-legend-row";
-    const dot = document.createElement("span"); dot.className = `consensus-dot level-${cls}`;
-    const count = document.createElement("span"); count.textContent = `${breakdown[key]} ${text}`;
-    row.append(dot, count);
-    legend.append(row);
-  }
-  return legend;
-}
-
-const TARGET_RANGE_ROWS = [
-  ["target_low", "Bajo"],
-  ["target_price", "Prom"],
-  ["target_high", "Alto"],
-];
-
-// Fila Bajo/Prom/Alto con su % vs. precio actual, estilo Finviz -- cada
-// target se compara contra el precio de hoy, no solo el promedio (que ya se
-// muestra arriba en el veredicto grande de la tarjeta).
-function buildTargetRange(tp, price) {
-  if (!price || tp.target_low == null || tp.target_high == null) return null;
-  const wrap = document.createElement("div"); wrap.className = "target-range";
-  for (const [key, label] of TARGET_RANGE_ROWS) {
-    const target = tp[key];
-    if (target == null) continue;
-    const pct = target / price - 1;
-    const row = document.createElement("div"); row.className = "target-range-row";
-    const lbl = document.createElement("span"); lbl.className = "trr-label"; lbl.textContent = label;
-    const val = document.createElement("span"); val.className = "trr-value"; val.textContent = `$${target.toFixed(2)}`;
-    const pctEl = document.createElement("span"); pctEl.className = `trr-pct ${pct >= 0 ? "pos" : "neg"}`;
-    pctEl.textContent = `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(1)}%`;
-    row.append(lbl, val, pctEl);
-    wrap.append(row);
-  }
-  return wrap;
-}
-
-function renderSemaphore(container, title, sem, detailText, customVisual, extra) {
-  const level = SEM_LEVELS.includes(sem.level) ? sem.level : "none";
-  const art = document.createElement("article"); art.className = `semaphore ${level}`;
-  const label = document.createElement("span"); label.className = "semaphore-label"; label.textContent = title;
-  const value = document.createElement("strong"); value.className = "semaphore-value"; value.textContent = sem.label;
-  const detail = document.createElement("small"); detail.className = "semaphore-detail"; detail.textContent = detailText || "";
-  art.append(label);
-  // El anillo (y ahora el medidor técnico) van a la derecha del veredicto
-  // (misma fila), no apilados debajo -- así no suman su propia altura a la
-  // del texto grande.
-  const ring = sem.breakdown ? buildConsensusRing(sem.breakdown) : null;
-  const sideVisual = customVisual || ring;
-  if (sideVisual) {
-    const head = document.createElement("div"); head.className = "semaphore-head-row";
-    head.append(value, sideVisual);
-    art.append(head, detail);
-    if (ring) art.append(buildConsensusLegend(sem.breakdown));
-  } else {
-    art.append(value, detail);
-    const gauge = renderGauge(sem.score, level);
-    if (gauge) art.append(gauge);
-  }
-  if (extra) art.append(extra);
+  const foot = document.createElement("small"); foot.className = "checks-foot";
+  foot.textContent = "Revisa solo tres cosas: si pierde dinero, si su deuda es extrema y si quema caja. No es una calificación de la empresa.";
+  art.append(head, list, foot);
   container.append(art);
-  return art;
+}
+
+// Analistas: un dato de referencia, sin nota. Casi siempre dicen "comprar".
+function renderAnalysts(container, an, price) {
+  const art = document.createElement("article"); art.className = "analysts";
+  const title = document.createElement("span"); title.className = "checks-title"; title.textContent = "Analistas";
+  const line = document.createElement("p"); line.className = "analysts-line";
+  if (!an.count) line.textContent = "Sin cobertura de analistas.";
+  else {
+    const b = an.breakdown;
+    const split = b ? ` (${b.strong_buy + b.buy} compran, ${b.hold} mantienen, ${b.sell + b.strong_sell} venden)` : "";
+    const strong = document.createElement("strong"); strong.textContent = an.label;
+    line.append(strong, ` · ${an.count} analista${an.count === 1 ? "" : "s"}${split}`);
+  }
+  art.append(title, line);
+  if (an.target != null) {
+    const pct = an.upside_pct * 100;
+    const target = document.createElement("p"); target.className = "analysts-line";
+    const range = an.target_low != null && an.target_high != null ? ` · rango ${an.target_low.toFixed(2)}–${an.target_high.toFixed(2)}` : "";
+    target.textContent = `Precio objetivo medio ${an.target.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% sobre ${price != null ? price.toFixed(2) : "el precio"})${range}`;
+    art.append(target);
+  }
+  const foot = document.createElement("small"); foot.className = "checks-foot";
+  foot.textContent = "Referencia, no señal: los analistas casi siempre recomiendan comprar y el objetivo se actualiza con retraso.";
+  art.append(foot);
+  container.append(art);
 }
 
 async function selectTicker(ticker, force) {
@@ -399,6 +280,16 @@ function renderDetail(data) {
   const h2 = document.createElement("h2"); h2.textContent = data.ticker;
   const sub = document.createElement("span"); sub.textContent = [data.sector, data.industry].filter(Boolean).join(" · ") || data.quote_type;
   head.append(h2, sub); panel.append(head);
+  // De cuándo es lo que se ve: el resumen (precio, ratios, analistas) se renueva con el
+  // mercado; los estados financieros, una vez al día.
+  const cuando = (iso) => iso ? new Date(iso).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
+  const partes = [["Precio, ratios y analistas", cuando(data.as_of && data.as_of.info)],
+                  ["Estados financieros", cuando(data.as_of && data.as_of.estados)]].filter(p => p[1]);
+  if (partes.length) {
+    const asOf = document.createElement("p"); asOf.className = "fund-asof";
+    asOf.textContent = "Consultado · " + partes.map(p => `${p[0]}: ${p[1]}`).join(" · ");
+    panel.append(asOf);
+  }
 
   if (data.is_fund) {
     const note = document.createElement("div"); note.className = "empty";
@@ -406,20 +297,10 @@ function renderDetail(data) {
     panel.append(note); return;
   }
 
-  const sems = document.createElement("section"); sems.className = "semaphores";
-  const health = data.semaphores.health, ac = data.semaphores.analyst_consensus, tp = data.semaphores.target_price;
-  const tech = data.semaphores.technical;
-  renderSemaphore(sems, "Salud Fundamental", health, health.detail || "");
-  renderSemaphore(sems, "Consenso de Analistas", ac, ac.analysts ? `${ac.analysts} analista${ac.analysts === 1 ? "" : "s"}` : "");
-  const tpDetail = tp.target_price != null ? `Objetivo promedio: ${tp.target_price.toFixed(2)}` : "";
-  renderSemaphore(sems, "Precio Objetivo", tp, tpDetail, null, buildTargetRange(tp, data.price));
-  if (tech) {
-    const detail = tech.moving_averages && tech.oscillators
-      ? `Medias: ${tech.moving_averages.label} · Osciladores: ${tech.oscillators.label}`
-      : "";
-    renderSemaphore(sems, "Análisis Técnico", { ...tech, level: tech.color }, detail, buildTechnicalGauge(tech.score));
-  }
-  panel.append(sems);
+  const summary = document.createElement("section"); summary.className = "fund-summary";
+  if (data.checks) renderChecks(summary, data.checks);
+  if (data.analysts) renderAnalysts(summary, data.analysts, data.price);
+  panel.append(summary);
 
   const blocksWrap = document.createElement("div"); blocksWrap.className = "fund-blocks";
   for (const block of data.blocks) {
@@ -444,9 +325,13 @@ function renderDetail(data) {
         const cmp = document.createElement("span");
         const ok = m.compare.reliable !== false;
         cmp.className = `fm-compare ${!ok ? "weak" : d >= 10 ? "high" : d <= -10 ? "low" : ""}`;
-        cmp.textContent = `prom. ${m.compare.average.toFixed(1)} · ${d >= 0 ? "+" : ""}${d.toFixed(0)}%${ok ? "" : " *"}`;
-        cmp.title = `Promedio del P/E en los últimos ${m.compare.years} años. Hoy está ${Math.abs(d).toFixed(0)}% ${d >= 0 ? "por encima" : "por debajo"}.`
-          + (ok ? "" : " * Poco comparable: las ganancias por acción cambiaron muy rápido (subieron o cayeron), así que el promedio viene de una empresa muy distinta a la de hoy.");
+        const yrs = Math.max(1, Math.round(m.compare.years));
+        cmp.textContent = `prom. ${yrs} año${yrs === 1 ? "" : "s"} ${m.compare.average.toFixed(1)} · ${d >= 0 ? "+" : ""}${d.toFixed(0)}%${ok ? "" : " *"}`;
+        const fuente = /SEC/.test(m.compare.source || "")
+          ? "ganancias anuales de Yahoo y de los informes presentados a la SEC"
+          : "Yahoo no entrega más historia de ganancias, o la anterior no es comparable";
+        cmp.title = `Promedio del P/E en los últimos ${m.compare.years} años (${fuente}). Hoy está ${Math.abs(d).toFixed(0)}% ${d >= 0 ? "por encima" : "por debajo"}: más ${d >= 0 ? "caro" : "barato"} que en ese período, no necesariamente ${d >= 0 ? "caro" : "barato"}.`
+          + (ok ? "" : " * Poco comparable: las ganancias por acción cambiaron muy rápido (subieron o cayeron) o hubo meses con ganancias casi nulas que disparan el promedio.");
         main.append(cmp);
       }
       main.append(value);

@@ -78,7 +78,89 @@ en el celular, (4) acceso con clave real (hoy en local no hay; expuesto a Intern
 Cloudflare Access delante), (5) despliegue probado. Las alarmas se hacen después de subir:
 en la PC solo funcionan con la app abierta; en el NAS corre las 24 horas.
 
+## D11 · Análisis Fundamental sin notas: datos, tres revisiones y analistas como referencia (2026-11-28)
+Revisada con las 20 acciones de la lista. Lo que se quitó y por qué:
+- **Nota 1–10 de «Salud Fundamental».** Sumaba ocho umbrales genéricos con el mismo peso y nunca
+  se pudo validar (no hay fundamentales históricos gratuitos). No distinguía: 11 de 20
+  «Saludable», y daba 7/10 a una empresa con margen de 5 % y deuda de 197 %. La reemplaza la
+  **Revisión básica**: ¿pierde dinero?, ¿deuda mayor a 200 % del patrimonio (salvo utilities,
+  inmobiliarias y financieras)?, ¿quema caja (flujo libre y operativo negativos; no se aplica a
+  financieras)? Cada una muestra su dato; lo que no se pudo revisar se dice. Pasar las tres no
+  es una calificación.
+- **Notas de analistas y de precio objetivo.** 16 de 20 decían «Comprar», ninguna «Vender», y el
+  objetivo daba 10/10 a 16 de 20. Quedan como dos líneas de referencia, sin nota ni color.
+- **Semáforo técnico.** No es análisis fundamental y contradecía a los otros sin síntesis.
+  `technical.py` se conserva sin uso en pantalla.
+- **Seis casillas que nunca tenían dato** (CAGR 5 años, WACC, ROIC−WACC, Altman, EPS 3–5 años,
+  recompras netas) y las calculadoras de WACC, escenarios e informe, que dependían de supuestos
+  escritos a mano.
+
+Lo que se corrigió:
+- **Flujo de caja libre** = flujo operativo − inversión, sumando los últimos 4 trimestres de los
+  estados (o el último ejercicio si faltan trimestres, dicho en la ficha). El campo de Yahoo no
+  cuadra con los estados: daba 3 B a MSFT con 60 B reales y a NFLX más que su flujo operativo.
+  Si de los estados no sale el dato se muestra «Sin dato»; no se vuelve al de Yahoo. En ADR cuyo
+  resumen viene en otra moneda que los estados (VALE), se convierte con la proporción entre los
+  dos flujos operativos de 12 meses.
+- **Crecimiento de ventas y utilidades**: Yahoo compara solo el último trimestre con el mismo de
+  un año antes. Se rotula así.
+- **P/E contra su promedio** (D9): el chip dice de cuántos años es el promedio (3–4, lo que da
+  Yahoo). Bajo el promedio significa más barato que en ese período, no barato.
+
+Reemplazar la revisión por Piotroski/Altman queda sin hacer: en empresas muy grandes casi todas
+saldrían bien igual.
+
+## D12 · Lo descargado se guarda en disco, en un archivo aparte de la base (2026-11-29)
+Punto (2) de D10. Antes cada apertura de la app bajaba de Yahoo los 5 años de todos los
+tickers (la pantalla principal pedía una revisión forzada) y cada ficha fundamental hacía
+unas ocho consultas. Ahora:
+- **`cache.db`, junto a `monitor.db`.** Guarda precios, el resumen de Yahoo, los estados
+  financieros y lo de la SEC. Archivo aparte a propósito: todo se puede volver a bajar, así
+  que no entra en los respaldos ni lleva migraciones (por eso no hubo V002). Si el formato
+  cambia o el archivo se daña, se borra solo y se vuelve a llenar.
+- **Vigencia por el reloj del mercado** (`market.vigente`). Lo bajado después del cierre
+  (16:30 de Nueva York) sirve hasta la siguiente apertura: de noche y el fin de semana la
+  app no sale a Internet. Con el mercado abierto se renueva cada 5 minutos, como antes.
+  Cripto, divisas, futuros y otras bolsas no se congelan nunca. Los feriados no se conocen:
+  ese día se comporta como una sesión normal.
+- **Los estados financieros valen un día**; el resumen (precio, ratios, analistas) vale lo
+  mismo que los precios. La ficha dice cuándo se consultó cada parte.
+- **El botón «Actualizar» fuerza la descarga**; abrir la app, no. La revisión de las 17:00
+  baja todo sola, porque lo guardado antes del cierre ya no vale.
+- **Una sola descarga por ticker a la vez**: varias pantallas pidiendo lo mismo esperan a la
+  primera en vez de repetirla.
+- Se bajan 10 años de precios (antes 5); los gráficos y las señales siguen usando 5.
+- Si Yahoo falla no se muestra lo guardado vencido: se informa el error, como antes. Mostrar
+  precios viejos sin avisar se consideró peor que el error.
+
+Medido con 15 fichas: primera consulta ~3 s cada una; con lo guardado, las 15 en 0,3 s.
+
+## D13 · SEC EDGAR completa lo que Yahoo da corto (2026-11-29)
+Fuente oficial, gratuita y sin clave (`sec_edgar.py`). Solo para empresas que presentan con
+normas de EE. UU.; las extranjeras (VALE, NU) no traen trimestres y siguen con Yahoo. Se
+usa para dos cosas, y en las dos **se comprueba contra Yahoo antes de usarla**:
+- **EPS anual de 10 años, para el P/E promedio** (antes 3–4 años). El EPS de la SEC viene
+  como se presentó en su día: se divide por los splits posteriores a cada informe. Solo se
+  usa si coincide con Yahoo (±3 %) en los ejercicios que tienen las dos fuentes.
+- **Flujo de caja de 12 meses.** Solo se usa si en el último ejercicio común el flujo
+  operativo (±2 %) y el libre (±5 %) coinciden con Yahoo —las etiquetas de inversión cambian
+  de una empresa a otra— y si llega al menos tan cerca de hoy como Yahoo. Resolvió el caso
+  de Amazon: a Yahoo le faltaba un trimestre y la ficha mostraba +7,7 B del ejercicio 2025
+  cuando los últimos 12 meses son −46,9 B. Coincidió en 13 de 15 empresas probadas; en las
+  otras dos (NEE, SOFI) sigue el dato de Yahoo.
+
+Cambios en el P/E promedio (ajusta D9 y D11):
+- Un ejercicio con pérdidas ya no anula el comparativo: el promedio empieza después.
+- Si el promedio largo no es fiable y el corto (solo Yahoo) sí, se muestra el corto. Pasa en
+  empresas que hace diez años eran otra cosa (NFLX, MELI).
+- Nueva causa de asterisco: promedio a más de 25 % de la mediana (pocos días con ganancias
+  casi nulas lo disparan).
+
+Lo demás de la ficha (histórico anual, métricas avanzadas, analistas) sigue saliendo de
+Yahoo. La SEC pide que el programa se identifique: va un nombre genérico, sin datos
+personales (`SEC_USER_AGENT`). Se apaga con `SEC_EDGAR=false`.
+
 ## Pendiente de decidir
 - Tema claro opcional (hay propuesta de paleta; va al final).
-- Análisis fundamental con Piotroski / Altman / DuPont (plan escrito, sin implementar).
+- Análisis fundamental con Piotroski / Altman / DuPont (plan escrito, sin implementar; ver D11).
 - Qué funciones al estilo InvestingPro vale la pena construir (medir con historia antes).

@@ -1,20 +1,32 @@
 """Análisis fundamental: métricas de valoración/deuda/rentabilidad vía yfinance,
-más 3 semáforos (salud propia, consenso de analistas, precio objetivo).
+tres revisiones básicas (¿gana dinero?, ¿deuda extrema?, ¿quema caja?) y, como
+dato de referencia, lo que dicen los analistas.
+
+No hay puntaje ni veredicto: una nota 1-10 hecha con umbrales genéricos nunca se
+pudo validar y no distinguía empresas (ver docs/DECISIONES.md, D11).
 
 Cada campo puede faltar según el ticker (los ETFs no tienen casi ninguno; los
 bancos no reportan debt/equity ni current ratio) — se refleja como None/"Sin
-dato" en vez de forzar un valor, y el puntaje de salud ignora los campos
-ausentes en lugar de penalizarlos.
+dato" en vez de forzar un valor.
+
+Lo que se baja se guarda en disco (`cache.py`) en dos partes con distinta vida:
+el resumen de Yahoo (precio, ratios, analistas) vale lo mismo que los precios
+—hasta la próxima apertura del mercado—, y los estados financieros valen un día,
+porque cambian cuatro veces al año. El flujo de caja y el EPS histórico se
+completan con SEC EDGAR cuando la empresa presenta ahí (D13).
 """
 import math
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timezone
 
-from .engine import clamp, ratio_to_score10
+from . import cache, market, sec_edgar
 
 logger_name = __name__
 
 CACHE_TTL_SECONDS = 300
+VIGENCIA_ESTADOS = 24 * 3600
 _cache: dict[str, tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
 
@@ -52,8 +64,8 @@ PROFITABILITY_FIELDS = [
 GROWTH_FIELDS = [
     ("totalRevenue", "Ingresos", "El total de ventas de los últimos 12 meses, antes de restar ningún costo. Por sí solo no dice si la empresa gana dinero — mira la tendencia y la utilidad neta de abajo.", "money"),
     ("netIncomeToCommon", "Utilidad neta", "Lo que le queda a la empresa después de todos los costos, impuestos e intereses -- la ganancia real del período. Compará la tendencia, no solo el número de hoy.", "money"),
-    ("revenueGrowth", "Crecimiento de ventas (YoY)", "% que crecieron las ventas vs el año anterior. Negativo es alerta, 5-15% sólido, >20% alto crecimiento.", "pct"),
-    ("earningsGrowth", "Crecimiento de utilidades (YoY)", "Igual pero en ganancias. Si crece mucho menos que las ventas, puede indicar márgenes en deterioro.", "pct"),
+    ("revenueGrowth", "Ventas: último trimestre vs. un año antes", "Compara SOLO el último trimestre con el mismo trimestre del año anterior; no es el crecimiento del año. Negativo es alerta, 5-15% sólido, >20% alto crecimiento.", "pct"),
+    ("earningsGrowth", "Utilidades: último trimestre vs. un año antes", "Un solo trimestre contra el mismo del año anterior: salta mucho por partidas puntuales (un -90% puede ser un cargo único). Mira la tendencia de utilidad neta de arriba antes de sacar conclusiones.", "pct"),
 ]
 
 # Campos con serie histórica trimestral (mini-tendencia) tomada directamente
@@ -91,7 +103,7 @@ RATIO_TREND_FIELDS = {
 TREND_FIELDS = {**DIRECT_TREND_FIELDS, **{k: None for k in RATIO_TREND_FIELDS}}
 CASH_FIELDS = [
     ("operatingCashflow", "Flujo de caja operativo", "Efectivo que genera el negocio del día a día, antes de gastos de inversión (capex). Si el flujo libre es negativo, revisa la inversión y cómo se financia: flujo operativo positivo no elimina el riesgo de caja.", "money"),
-    ("freeCashflow", "Flujo de caja libre", "Lo que le queda después de reinvertir en el negocio (capex). Un valor negativo requiere revisar inversión, liquidez y financiación, aunque el flujo operativo sea positivo.", "money"),
+    ("freeCashflow", "Flujo de caja libre", "Flujo de caja operativo menos inversión (capex), sumado de los estados financieros. Un valor negativo requiere revisar inversión, liquidez y financiación, aunque el flujo operativo sea positivo.", "money"),
     ("dividendYield", "Dividend yield", "Cuánto reparte en dividendos al año, como % del precio.", "pct"),
     ("payoutRatio", "Payout ratio", "% de la utilidad que destina a dividendos. >80% sostenido es señal de que el dividendo puede estar en riesgo.", "pct"),
 ]
@@ -129,6 +141,17 @@ def _normalize_info(source: dict) -> dict:
     rate = _number(source.get("dividendRate"))
     # dividendYield has changed units upstream. Annual dividend / price is explicit.
     info["dividendYield"] = rate / price if rate is not None and rate >= 0 and price and price > 0 else None
+    # Flujo de caja libre: el campo de Yahoo ("levered free cash flow") no cuadra con
+    # los estados (daba MSFT 3 B con 60 B reales, y NFLX más que su flujo operativo).
+    # Cuando _fetch_info trae el calculado de los estados, ese es el que vale -- aunque
+    # sea None: mejor "Sin dato" que un número que contradice a la propia empresa.
+    if "_fcf" in source:
+        calculado = source["_fcf"] or {}
+        info["freeCashflow"] = _number(calculado.get("value"))
+        info["_fcf_note"] = calculado.get("period")
+        # Si el libre sale de la SEC, el operativo también: misma fuente y mismos 12 meses.
+        if _number(calculado.get("ocf")) is not None:
+            info["operatingCashflow"] = calculado["ocf"]
     info["_yield_note"] = "Calculado: dividendo anual indicado ÷ precio actual. No garantiza pagos futuros." if info["dividendYield"] is not None else "Sin dato: falta dividendo anual o precio válido; no se infiere la unidad del rendimiento del proveedor."
     invalid = set()
     for field in ("trailingPE", "priceToBook", "trailingPegRatio", "debtToEquity", "payoutRatio"):
@@ -223,7 +246,7 @@ def _build_blocks(info: dict) -> list[dict]:
                 "label": label,
                 "value": raw,
                 "display": "No interpretable" if field in info.get("_invalid_metrics", set()) else (display or "Sin dato"),
-                "explanation": explanation + (" " + info["_yield_note"] if field == "dividendYield" and "_yield_note" in info else "") + (" El ratio negativo no permite aplicar los umbrales habituales y se excluye del puntaje." if field in info.get("_invalid_metrics", set()) else "") + (" Serie: trimestres individuales; no equivale al valor TTM. En ROE se usa patrimonio al cierre, no promedio." if field in TREND_FIELDS else "") + (" Moneda de los estados: " + str(info.get("financialCurrency") or "no informada") + "." if kind == "money" and field != "marketCap" else ""),
+                "explanation": explanation + (" " + info["_yield_note"] if field == "dividendYield" and "_yield_note" in info else "") + (" El ratio negativo no permite aplicar los umbrales habituales y se excluye del puntaje." if field in info.get("_invalid_metrics", set()) else "") + (" Serie: trimestres individuales; no equivale al valor TTM. En ROE se usa patrimonio al cierre, no promedio." if field in TREND_FIELDS else "") + (" Período: " + info["_fcf_note"] + "." if field == "freeCashflow" and info.get("_fcf_note") else "") + (" Moneda de los estados: " + str(info.get("financialCurrency") or "no informada") + "." if kind == "money" and field != "marketCap" else ""),
                 "status": _metric_status(field, raw, sector),
                 "trend": info.get("_trends", {}).get(field) if field in TREND_FIELDS else None,
             })
@@ -231,157 +254,104 @@ def _build_blocks(info: dict) -> list[dict]:
     return blocks
 
 
-def _health_score(info: dict) -> dict:
-    """Puntaje +1/-1 por señal (ignorando campos ausentes), con tres alertas
-    que pueden impedir un veredicto "Saludable" sin importar cuántas señales
-    positivas haya (sin esto, una empresa con pérdidas netas o deuda extrema
-    puede seguir saliendo "Saludable" con solo un par de señales de crecimiento
-    a favor, porque hoy pesan igual que una pérdida real):
+def _money(value, info: dict) -> str:
+    return _fmt(value, "money").replace("$", "") + " " + (info.get("financialCurrency") or "")
 
-    - Margen neto negativo (la empresa pierde dinero en el período, no es una
-      cuestión de crecer más lento sino de no ser rentable todavía).
-    - Deuda muy alta, EXCEPTO en sectores donde es normal y estructural del
-      negocio (utilities reguladas, inmobiliarias/REITs, financieras).
-    - Flujo de caja libre negativo, PERO solo si el flujo de caja OPERATIVO
-      también es negativo (o no se conoce) — si el operativo es positivo, la
-      caja libre negativa es por invertir fuerte (capex), no por quemar caja
-      del negocio en sí (ver caso real: ORCL invierte en IA con caja operativa
-      sana; su alerta real es la deuda, no el flujo de caja)."""
-    points = 0
-    signals = 0
 
-    def score(value, good, bad, invert=False):
-        nonlocal points, signals
-        if value is None:
-            return
-        signals += 1
-        cond_good = value < good if invert else value > good
-        cond_bad = value < bad if not invert else value > bad
-        if cond_good:
-            points += 1
-        elif cond_bad:
-            points -= 1
+def _checks(info: dict) -> dict:
+    """Tres revisiones concretas, cada una con el dato que la respalda. No se suman ni
+    se convierten en nota: pasar las tres solo dice que no hay una alarma evidente.
 
-    score(info.get("profitMargins"), 0.10, 0)
-    score(info.get("returnOnEquity"), 0.15, 0)
-    score(info.get("revenueGrowth"), 0.05, 0)
-    score(info.get("earningsGrowth"), 0.05, 0)
-    score(info.get("freeCashflow"), 0, 0)
+    - Ganancias: ¿pierde dinero? (margen neto negativo).
+    - Deuda: ¿más de 200 % del patrimonio? En utilities, inmobiliarias y financieras
+      eso es estructural del negocio: se informa, no se marca como alerta.
+    - Caja: ¿quema caja? Solo si el flujo libre Y el operativo son negativos; un flujo
+      libre negativo con operativo positivo es inversión (caso ORCL), no quema. No se
+      aplica a financieras: su flujo de caja incluye depósitos y préstamos.
+    """
     sector = info.get("sector")
-    de = info.get("debtToEquity")
-    if de is not None:
-        signals += 1
-        if de < 50:
-            points += 1
-        # Deuda alta no resta puntos en sectores donde es normal del negocio
-        # (misma excepción que la alerta de solvencia más abajo) — de lo
-        # contrario el puntaje numérico penaliza algo que el veredicto no
-        # considera una alerta, y las dos lecturas del mismo dato se contradicen.
-        elif de > 200 and sector not in _DEBT_NORMAL_SECTORS:
-            points -= 1
-    cr = info.get("currentRatio")
-    if cr is not None:
-        signals += 1
-        if cr > 1.5:
-            points += 1
-        elif cr < 1:
-            points -= 1
-    peg = info.get("trailingPegRatio")
-    if peg is not None and peg > 0:
-        signals += 1
-        if peg < 1:
-            points += 1
-        elif peg > 3:
-            points -= 1
+    items = []
 
-    if signals < 3:
-        return {"level": "none", "label": "Datos insuficientes", "detail": "Muy pocas métricas disponibles para este ticker.", "score": None}
+    def add(key, title, state, text):
+        items.append({"key": key, "title": title, "state": state, "text": text})
 
-    # Alertas: no deberían quedar "tapadas" por buenos márgenes o crecimiento
-    # en la suma de puntos — una empresa puede tener buen crecimiento y aun
-    # así estar perdiendo dinero o tener un problema de deuda/caja al mismo
-    # tiempo. Cada una se afina para no disparar en falso (ver docstring):
-    # sector normal-en-deuda, y caja libre negativa que en realidad es
-    # inversión con flujo operativo sano.
-    red_flags = []
     margins = info.get("profitMargins")
-    fcf = info.get("freeCashflow")
-    ocf = info.get("operatingCashflow")
-    if margins is not None and margins < 0:
-        red_flags.append("pérdidas netas (margen neto negativo)")
-    if de is not None and de > 200 and sector not in _DEBT_NORMAL_SECTORS:
-        red_flags.append("deuda muy alta (Deuda/Patrimonio > 200)")
-    if fcf is not None and fcf < 0 and (ocf is None or ocf < 0):
-        red_flags.append("flujo de caja negativo (también el operativo, no solo por inversión)" if ocf is not None else "flujo de caja libre negativo")
+    if margins is None:
+        add("profit", "Ganancias", "unknown", "Sin dato de margen neto")
+    elif margins < 0:
+        add("profit", "Ganancias", "alert", f"Pierde dinero: margen neto {margins * 100:.1f}%")
+    else:
+        add("profit", "Ganancias", "ok", f"Gana dinero: margen neto {margins * 100:.1f}%")
 
-    # Normaliza a una escala 1-10 independiente de cuántas señales se pudieron evaluar
-    # (una empresa con 3 señales y otra con 8 quedan en la misma escala).
-    score_10 = ratio_to_score10(points / signals)
-    # Las alertas de solvencia deben verse en el detalle sin importar qué rama
-    # de veredicto se tome -- si no, quedan calculadas pero nunca mostradas al
-    # usuario en los casos que no sean exactamente "buen puntaje + alerta".
-    flags_suffix = f" Alertas: {', '.join(red_flags)}." if red_flags else ""
-    if points >= 2 and not red_flags:
-        return {"level": "green", "label": "Saludable", "detail": f"{points} señales positivas netas sobre {signals} evaluadas.", "score": score_10}
-    if points <= -2:
-        return {"level": "red", "label": "Señales de alerta", "detail": f"{points} señales negativas netas sobre {signals} evaluadas.{flags_suffix}", "score": score_10}
-    if points >= 2 and red_flags:
-        return {"level": "yellow", "label": "Mixto", "detail": f"Buen desempeño en otras señales, pero con alertas: {', '.join(red_flags)}.", "score": min(score_10, 6)}
-    return {"level": "yellow", "label": "Mixto", "detail": f"Señales mixtas ({points} neto sobre {signals} evaluadas).{flags_suffix}", "score": score_10}
+    de = info.get("debtToEquity")
+    if de is None:
+        negativo = "debtToEquity" in info.get("_invalid_metrics", set())
+        add("debt", "Deuda", "unknown", "Patrimonio negativo: el ratio no se puede interpretar" if negativo else "Sin dato de deuda")
+    elif de > 200 and sector in _DEBT_NORMAL_SECTORS:
+        add("debt", "Deuda", "note", f"{de:.0f}% del patrimonio: alta, pero habitual en su sector")
+    elif de > 200:
+        add("debt", "Deuda", "alert", f"Muy alta: {de:.0f}% del patrimonio")
+    else:
+        add("debt", "Deuda", "ok", f"{de:.0f}% del patrimonio (alerta desde 200%)")
+
+    fcf, ocf = info.get("freeCashflow"), info.get("operatingCashflow")
+    cuando = f" ({info['_fcf_note'].split(',')[0].split(' (')[0]})" if info.get("_fcf_note") else ""
+    if sector == "Financial Services":
+        add("cash", "Caja", "unknown", "No aplica a bancos y financieras")
+    elif fcf is None:
+        add("cash", "Caja", "unknown", "Sin dato de flujo de caja libre")
+    elif fcf >= 0:
+        add("cash", "Caja", "ok", f"Genera caja libre: {_money(fcf, info)}{cuando}")
+    elif ocf is not None and ocf > 0:
+        add("cash", "Caja", "note", f"Caja libre negativa ({_money(fcf, info)}{cuando.replace(' (', ', ').rstrip(')')}) por inversión: el negocio genera {_money(ocf, info)}")
+    elif ocf is not None:
+        add("cash", "Caja", "alert", f"Quema caja: flujo libre {_money(fcf, info)} y operativo {_money(ocf, info)}")
+    else:
+        add("cash", "Caja", "alert", f"Caja libre negativa ({_money(fcf, info)}) y sin dato del flujo operativo")
+
+    alerts = sum(i["state"] == "alert" for i in items)
+    reviewed = sum(i["state"] != "unknown" for i in items)
+    if not reviewed:
+        label, level = "Sin datos para revisar", "none"
+    elif alerts:
+        label, level = ("1 alerta" if alerts == 1 else f"{alerts} alertas"), "red"
+    else:
+        label, level = "Sin alertas", "ok"
+    return {"level": level, "label": label, "alerts": alerts, "reviewed": reviewed, "items": items}
 
 
-_RECOMMENDATION_LEVEL = {
-    "strong_buy": ("green", "Comprar fuerte"),
-    "buy": ("green", "Comprar"),
-    "hold": ("yellow", "Mantener"),
-    "underperform": ("red", "Bajo rendimiento"),
-    "sell": ("red", "Vender"),
-    "strong_sell": ("red", "Vender fuerte"),
+_RECOMMENDATION_LABEL = {
+    "strong_buy": "Comprar fuerte",
+    "buy": "Comprar",
+    "hold": "Mantener",
+    "underperform": "Bajo rendimiento",
+    "sell": "Vender",
+    "strong_sell": "Vender fuerte",
 }
 
 
-def _analyst_consensus(info: dict) -> dict:
+def _analysts(info: dict) -> dict:
+    """Lo que dicen los analistas, como dato y sin nota: en la práctica casi siempre
+    recomiendan comprar y el precio objetivo se actualiza con retraso, así que no sirve
+    para distinguir una empresa de otra."""
     n = info.get("numberOfAnalystOpinions")
     key = info.get("recommendationKey")
-    if not n or not key or key not in _RECOMMENDATION_LEVEL:
-        return {"level": "none", "label": "Sin cobertura", "analysts": n or 0, "score": None, "breakdown": None}
-    level, label = _RECOMMENDATION_LEVEL[key]
-    # recommendationMean: 1 (compra fuerte) a 5 (venta) -> invertido a escala 1-10.
-    mean = info.get("recommendationMean")
-    score_10 = clamp(round((5 - mean) / 4 * 10), 1, 10) if mean is not None else None
-    breakdown = info.get("_recommendations_breakdown")
-    # numberOfAnalystOpinions y el desglose por categoría vienen de dos tablas
-    # distintas de Yahoo y pueden no coincidir (ej. 14 vs 16) -- si mostramos
-    # ambos números en la misma tarjeta (el texto arriba y el total dentro del
-    # anillo) se contradicen visualmente. Cuando hay desglose real, ese es el
-    # conteo que se muestra en el anillo, así que también manda en el texto.
-    analysts = sum(breakdown.values()) if breakdown else n
-    return {"level": level, "label": label, "analysts": analysts, "score": score_10,
-            "breakdown": breakdown}
-
-
-def _target_price(info: dict) -> dict:
+    covered = bool(n and key in _RECOMMENDATION_LABEL)
+    breakdown = info.get("_recommendations_breakdown") if covered else None
+    # numberOfAnalystOpinions y el desglose vienen de dos tablas distintas de Yahoo y
+    # pueden no coincidir (14 vs 16): cuando hay desglose, su suma es el número que se ve.
+    count = sum(breakdown.values()) if breakdown else (n or 0)
     target = info.get("targetMeanPrice")
     price = info.get("currentPrice") or info.get("regularMarketPrice")
-    if not target or not price:
-        return {"level": "none", "label": "Sin cobertura", "upside_pct": None, "score": None}
-    upside = target / price - 1
-    if upside > 0.10:
-        level = "green"
-    elif upside < -0.10:
-        level = "red"
-    else:
-        level = "yellow"
-    # -30% de potencial o peor -> 1; +30% o mejor -> 10.
-    score_10 = clamp(round((clamp(upside, -0.30, 0.30) + 0.30) / 0.60 * 10), 1, 10)
+    has_target = bool(target and price)
     return {
-        "level": level,
-        "label": f"{upside * 100:+.1f}% vs. objetivo",
-        "upside_pct": upside,
-        "target_price": target,
-        "target_low": info.get("targetLowPrice"),
-        "target_high": info.get("targetHighPrice"),
-        "score": score_10,
+        "label": _RECOMMENDATION_LABEL[key] if covered else "Sin cobertura",
+        "count": count if covered else 0,
+        "breakdown": breakdown,
+        "target": target if has_target else None,
+        "target_low": info.get("targetLowPrice") if has_target else None,
+        "target_high": info.get("targetHighPrice") if has_target else None,
+        "upside_pct": target / price - 1 if has_target else None,
     }
 
 
@@ -463,26 +433,157 @@ def _fetch_ratio_trend(t, num_stmt: str, num_row: str, den_stmt: str, den_row: s
         return None
 
 
-def _fetch_info(ticker: str) -> dict:
-    import yfinance as yf
+def _fcf_de_estados(t, annual: dict) -> dict | None:
+    """Flujo de caja libre = flujo operativo − inversión, de los estados que da Yahoo.
 
-    t = yf.Ticker(ticker)
+    Primero los últimos 4 trimestres (comparable con el flujo operativo de 12 meses que
+    se muestra al lado); si no hay 4 trimestres seguidos, el último ejercicio anual.
+    Devuelve {"value", "period", "hasta", "ocf"}: `ocf` es el flujo operativo de esos
+    mismos 12 meses (None en el anual)."""
+    try:
+        stmt = getattr(t, "quarterly_cashflow", None)
+        if stmt is not None and not stmt.empty:
+            if "Free Cash Flow" in stmt.index:
+                row = stmt.loc["Free Cash Flow"]
+            elif {"Operating Cash Flow", "Capital Expenditure"} <= set(stmt.index):
+                row = stmt.loc["Operating Cash Flow"] - stmt.loc["Capital Expenditure"].abs()
+            else:
+                row = None
+            if row is not None:
+                last = row.dropna().sort_index().iloc[-4:]
+                # 4 trimestres seguidos ocupan unos 9 meses entre el primero y el último.
+                if len(last) == 4 and 250 <= (last.index[-1] - last.index[0]).days <= 300:
+                    hasta = str(last.index[-1])[:10]
+                    ocf = _number(float(stmt.loc["Operating Cash Flow"][last.index].sum())) if "Operating Cash Flow" in stmt.index else None
+                    return {"value": float(last.sum()), "period": f"12 meses hasta {hasta}", "hasta": hasta, "ocf": ocf}
+    except Exception:  # noqa: BLE001 — si falla el trimestral se intenta el anual
+        pass
+    cash = (annual or {}).get("cashflow", {})
+    for fecha in sorted(cash, reverse=True):
+        ocf, capex = _number(cash[fecha].get("Operating Cash Flow")), _number(cash[fecha].get("Capital Expenditure"))
+        if ocf is not None and capex is not None:
+            return {"value": ocf - abs(capex), "hasta": fecha, "ocf": None, "anual": True,
+                    "period": f"ejercicio anual cerrado el {fecha} (faltan trimestres recientes en la fuente)"}
+    return None
+
+
+def _a_moneda_del_resumen(fcf: dict | None, info_ocf) -> dict | None:
+    """En algunos ADR (VALE) el resumen de Yahoo viene en una moneda y los estados en
+    otra. Si los dos flujos operativos de 12 meses no coinciden, el libre se pasa a la
+    moneda del resumen con esa misma proporción, para que las dos cifras que se muestran
+    juntas sean comparables."""
+    if not fcf:
+        return None
+    value, period = fcf["value"], fcf["period"]
+    ocf, info_ocf = _number(fcf.get("ocf")), _number(info_ocf)
+    if ocf and info_ocf and ocf > 0 and info_ocf > 0 and abs(info_ocf / ocf - 1) > 0.20:
+        value *= info_ocf / ocf
+        period += ", convertido a la moneda del resumen (los estados vienen en otra)"
+    return {"value": value, "period": period}
+
+
+def _free_cashflow(t, annual: dict, info_ocf=None) -> dict | None:
+    """Flujo de caja libre de los estados de Yahoo, en la moneda del resumen."""
+    return _a_moneda_del_resumen(_fcf_de_estados(t, annual), info_ocf)
+
+
+def _fcf_de_la_sec(fcf: dict | None, sec: dict | None, annual: dict) -> dict | None:
+    """El flujo de 12 meses de SEC EDGAR, si se puede usar en lugar del de Yahoo; si no, None.
+
+    Dos condiciones. Que mida lo mismo: en el último ejercicio que tengan las dos fuentes,
+    el flujo operativo y el libre deben coincidir (las etiquetas de inversión varían de
+    una empresa a otra). Y que llegue al menos tan cerca de hoy como el de Yahoo, que a
+    veces publica el trimestre unos días antes de que se presente a la SEC."""
+    flujo = (sec or {}).get("flujo")
+    if not flujo:
+        return None
+    cash = (annual or {}).get("cashflow", {})
+    coincide = False
+    for fecha in sorted(cash, reverse=True):
+        ocf, capex = _number(cash[fecha].get("Operating Cash Flow")), _number(cash[fecha].get("Capital Expenditure"))
+        par = next((v for fin, v in flujo.get("anual", {}).items()
+                    if abs((date.fromisoformat(fin) - date.fromisoformat(fecha)).days) <= 7), None)
+        if ocf is None or capex is None or par is None:
+            continue
+        coincide = (abs(par["ocf"] - ocf) <= 0.02 * abs(ocf)
+                    and abs((par["ocf"] - par["capex"]) - (ocf - abs(capex))) <= 0.05 * abs(ocf))
+        break
+    if not coincide:
+        return None
+    # Yahoo fecha los trimestres a fin de mes aunque el ejercicio cierre unos días antes
+    # (Apple, Nvidia): solo cuenta como más reciente si se adelanta más de 20 días.
+    if fcf and not fcf.get("anual") and (date.fromisoformat(fcf["hasta"]) - date.fromisoformat(flujo["hasta"])).days > 20:
+        return None
+    return {"value": flujo["ocf"] - flujo["capex"], "ocf": flujo["ocf"],
+            "period": f"12 meses hasta {flujo['hasta']}, según los informes presentados a la SEC"}
+
+
+def _resumen(t, ticker: str, force: bool) -> tuple[dict, float]:
+    """`info` de Yahoo (precio, ratios, analistas) y cuándo se bajó."""
+    clave = f"info:{ticker}"
+    if not force:
+        guardado = cache.leer(clave)
+        if guardado and market.vigente(guardado[0], ticker):
+            return guardado[1], guardado[0]
     info = t.info
     if not info or info.get("quoteType") is None:
         raise FundamentalsError(f"Sin datos fundamentales para {ticker}")
+    info = dict(info)
+    cache.guardar(clave, info)
+    return info, time.time()
+
+
+def _estados(t, ticker: str, force: bool) -> tuple[dict, float]:
+    """Lo que sale de los estados financieros de Yahoo y cuándo se bajó."""
+    clave = f"estados:{ticker}"
+    if not force:
+        guardado = cache.leer(clave)
+        if guardado and time.time() - guardado[0] < VIGENCIA_ESTADOS:
+            return guardado[1], guardado[0]
+    from .fundamental_research import fetch_annual
+    trends = {field: _fetch_quarterly_trend(t, row_name)
+              for field, row_name in DIRECT_TREND_FIELDS.items()}
+    trends.update({field: _fetch_ratio_trend(t, *spec)
+                   for field, spec in RATIO_TREND_FIELDS.items()})
+    annual = fetch_annual(t)
+    estados = {"recomendaciones": _fetch_recommendations_breakdown(t), "tendencias": trends,
+               "anual": annual, "fcf": _fcf_de_estados(t, annual)}
+    # Si Yahoo no entregó ningún estado (fallo pasajero) no se guarda: se reintenta en la
+    # próxima consulta en vez de dejar la ficha vacía todo un día.
+    if any(annual.values()):
+        cache.guardar(clave, estados)
+    return estados, time.time()
+
+
+def _fetch_info(ticker: str, force: bool = False) -> dict:
+    import yfinance as yf
+
+    t = yf.Ticker(ticker)
+    info, info_en = _resumen(t, ticker, force)
+    info["_fetched"] = {"info": info_en}
     # Los fondos/ETFs no tienen analistas cubriéndolos ni estados financieros
     # propios -- evita los round-trips extra a Yahoo cuyo resultado
     # `analyze()` descartaría de todas formas.
     if info.get("quoteType") == "EQUITY":
-        info["_recommendations_breakdown"] = _fetch_recommendations_breakdown(t)
-        trends = {field: _fetch_quarterly_trend(t, row_name)
-                  for field, row_name in DIRECT_TREND_FIELDS.items()}
-        trends.update({field: _fetch_ratio_trend(t, *spec)
-                       for field, spec in RATIO_TREND_FIELDS.items()})
-        info["_trends"] = trends
-        from .fundamental_research import fetch_annual
-        info["_annual"] = fetch_annual(t)
+        with ThreadPoolExecutor(max_workers=1) as pool:     # la SEC, mientras se consulta Yahoo
+            futuro = pool.submit(sec_edgar.datos, ticker, force)
+            estados, estados_en = _estados(t, ticker, force)
+            sec = futuro.result()
+        info["_recommendations_breakdown"] = estados["recomendaciones"]
+        info["_trends"] = estados["tendencias"]
+        info["_annual"] = estados["anual"]
+        info["_sec"] = sec
+        # La conversión de moneda solo tiene sentido si Yahoo declara monedas distintas.
+        otra_moneda = bool(info.get("financialCurrency") and info.get("currency")
+                           and info["financialCurrency"] != info["currency"])
+        info["_fcf"] = (_fcf_de_la_sec(estados["fcf"], sec, estados["anual"]) if not otra_moneda else None) \
+            or _a_moneda_del_resumen(estados["fcf"], info.get("operatingCashflow") if otra_moneda else None)
+        info["_fetched"]["estados"] = estados_en
     return info
+
+
+def _iso(momento) -> str | None:
+    return datetime.fromtimestamp(momento, timezone.utc).isoformat(timespec="seconds") if momento else None
 
 
 def analyze(ticker: str, force: bool = False) -> dict:
@@ -494,7 +595,7 @@ def analyze(ticker: str, force: bool = False) -> dict:
             return hit[1]
 
     try:
-        info = _normalize_info(_fetch_info(ticker))
+        info = _normalize_info(_fetch_info(ticker, force))
     except Exception as exc:  # noqa: BLE001 — un ticker roto no debe tumbar la página
         return {"ticker": ticker, "error": str(exc)}
 
@@ -514,11 +615,10 @@ def analyze(ticker: str, force: bool = False) -> dict:
         "price": price,
         "sector": info.get("sector"),
         "industry": info.get("industry"),
-        "semaphores": {
-            "health": {"level": "none", "label": "No aplica", "detail": "", "score": None} if is_fund else _health_score(info),
-            "analyst_consensus": {"level": "none", "label": "No aplica", "analysts": 0, "score": None, "breakdown": None} if is_fund else _analyst_consensus(info),
-            "target_price": {"level": "none", "label": "No aplica", "upside_pct": None, "score": None} if is_fund else _target_price(info),
-        },
+        # Cuándo se bajó cada parte: el resumen (precio, ratios, analistas) y los estados.
+        "as_of": {parte: _iso(momento) for parte, momento in (info.get("_fetched") or {}).items()},
+        "checks": None if is_fund else _checks(info),
+        "analysts": None if is_fund else _analysts(info),
         "blocks": [] if is_fund else _build_blocks(info),
     }
     with _cache_lock:
@@ -527,5 +627,8 @@ def analyze(ticker: str, force: bool = False) -> dict:
 
 
 def clear_cache() -> None:
+    """Olvida los fundamentales guardados, en memoria y en disco (no lo de la SEC)."""
     with _cache_lock:
         _cache.clear()
+    cache.vaciar("info:")
+    cache.vaciar("estados:")

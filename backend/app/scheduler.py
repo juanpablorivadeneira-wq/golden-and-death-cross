@@ -30,8 +30,12 @@ def _market_hours_now() -> bool:
 
 
 @serialized
-def scan_watchlist() -> dict:
-    """Una pasada completa. Devuelve resumen (para logs y pruebas)."""
+def scan_watchlist(forzar: bool = False) -> dict:
+    """Una pasada completa. Devuelve resumen (para logs y pruebas).
+
+    Sin `forzar` usa los precios guardados mientras sigan vigentes (market.vigente): la
+    revisión de las 17:00 baja todo de nuevo sola, porque lo guardado antes del cierre ya
+    no vale; abrir la app un sábado no baja nada."""
     global _last_scan
     settings = get_settings()
     if settings.scan_market_hours_only and not _market_hours_now():
@@ -43,7 +47,7 @@ def scan_watchlist() -> dict:
     def scan_one(row: dict) -> dict:
         ticker = row["ticker"]
         try:
-            bars = market.closed_bars(market.get_bars(ticker, force=True))
+            bars = market.closed_bars(market.get_bars(ticker, force=forzar))
             metrics = engine.analyze(ticker, bars, ma_type, fast_len, slow_len)
             if metrics.error:
                 logger.warning("%s: %s", ticker, metrics.error)

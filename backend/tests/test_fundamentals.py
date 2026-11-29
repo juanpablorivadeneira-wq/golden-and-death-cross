@@ -1,4 +1,4 @@
-"""Tests de fundamentals.py: métricas, semáforos y casos con datos ausentes."""
+"""Tests de fundamentals.py: métricas, revisión básica, analistas y datos ausentes."""
 from unittest.mock import patch
 
 import pytest
@@ -59,20 +59,24 @@ def test_analyze_normal_equity():
     assert debt["status"] == "green"  # <50
     pb = next(m for b in result["blocks"] if b["key"] == "valuation" for m in b["metrics"] if m["key"] == "priceToBook")
     assert pb["status"] == "none"  # sin regla universal de bueno/malo
-    assert result["semaphores"]["health"]["level"] == "green"
-    assert result["semaphores"]["health"]["score"] == 9  # 7 puntos netos sobre 8 señales -> (7/8+1)/2*10
-    assert result["semaphores"]["analyst_consensus"] == {"level": "green", "label": "Comprar", "analysts": 30, "score": 8, "breakdown": None}  # (5-2)/4*10
-    assert result["semaphores"]["target_price"]["level"] == "green"  # (230/200-1)=15% > 10%
+    checks = result["checks"]
+    assert (checks["level"], checks["label"], checks["alerts"], checks["reviewed"]) == ("ok", "Sin alertas", 0, 3)
+    assert [(i["key"], i["state"]) for i in checks["items"]] == [("profit", "ok"), ("debt", "ok"), ("cash", "ok")]
+    assert "score" not in checks and "semaphores" not in result       # ni nota ni veredicto
+    analysts = result["analysts"]
+    assert (analysts["label"], analysts["count"], analysts["breakdown"]) == ("Comprar", 30, None)
+    assert analysts["target"] == 230.0 and analysts["upside_pct"] == pytest.approx(0.15)
+    assert "score" not in analysts and "level" not in analysts
 
 
 def test_target_price_includes_low_and_high():
     info = full_info(targetLowPrice=180.0, targetHighPrice=260.0)
     with patch.object(fundamentals, "_fetch_info", return_value=info):
         result = fundamentals.analyze("AAPL")
-    tp = result["semaphores"]["target_price"]
+    tp = result["analysts"]
     assert tp["target_low"] == 180.0
     assert tp["target_high"] == 260.0
-    assert tp["target_price"] == 230.0
+    assert tp["target"] == 230.0
 
 
 def test_analyze_etf_has_no_metrics():
@@ -80,8 +84,7 @@ def test_analyze_etf_has_no_metrics():
         result = fundamentals.analyze("QQQ")
     assert result["is_fund"] is True
     assert result["blocks"] == []
-    assert result["semaphores"]["health"] == {"level": "none", "label": "No aplica", "detail": "", "score": None}
-    assert result["semaphores"]["analyst_consensus"]["level"] == "none"
+    assert result["checks"] is None and result["analysts"] is None
 
 
 def test_analyze_partial_data_missing_debt_fields():
@@ -94,7 +97,9 @@ def test_analyze_partial_data_missing_debt_fields():
     assert displays["debtToEquity"] == "Sin dato"
     assert displays["currentRatio"] == "Sin dato"
     # El resto de métricas de otros bloques sigue disponible.
-    assert result["semaphores"]["health"]["level"] in ("green", "yellow", "red")
+    deuda = next(i for i in result["checks"]["items"] if i["key"] == "debt")
+    assert deuda["state"] == "unknown"                                # lo que no se pudo revisar se dice, no se aprueba
+    assert result["checks"]["reviewed"] == 2 and result["checks"]["label"] == "Sin alertas"
 
 
 def test_analyze_analyst_breakdown_passthrough():
@@ -102,7 +107,7 @@ def test_analyze_analyst_breakdown_passthrough():
     info["_recommendations_breakdown"] = {"strong_buy": 10, "buy": 15, "hold": 13, "sell": 5, "strong_sell": 1}
     with patch.object(fundamentals, "_fetch_info", return_value=info):
         result = fundamentals.analyze("AAPL")
-    assert result["semaphores"]["analyst_consensus"]["breakdown"] == {"strong_buy": 10, "buy": 15, "hold": 13, "sell": 5, "strong_sell": 1}
+    assert result["analysts"]["breakdown"] == {"strong_buy": 10, "buy": 15, "hold": 13, "sell": 5, "strong_sell": 1}
 
 
 def test_analyze_analyst_count_matches_breakdown_total_when_available():
@@ -115,7 +120,7 @@ def test_analyze_analyst_count_matches_breakdown_total_when_available():
     info["_recommendations_breakdown"] = {"strong_buy": 1, "buy": 2, "hold": 13, "sell": 0, "strong_sell": 0}
     with patch.object(fundamentals, "_fetch_info", return_value=info):
         result = fundamentals.analyze("HIMS")
-    assert result["semaphores"]["analyst_consensus"]["analysts"] == 16
+    assert result["analysts"]["count"] == 16
 
 
 def test_fetch_recommendations_breakdown_aggregates_current_period():
@@ -305,116 +310,165 @@ def test_analyze_no_analyst_coverage():
     info = full_info(recommendationKey=None, numberOfAnalystOpinions=0, targetMeanPrice=None)
     with patch.object(fundamentals, "_fetch_info", return_value=info):
         result = fundamentals.analyze("SMALLCAP")
-    assert result["semaphores"]["analyst_consensus"] == {"level": "none", "label": "Sin cobertura", "analysts": 0, "score": None, "breakdown": None}
-    assert result["semaphores"]["target_price"]["level"] == "none"
+    assert result["analysts"] == {"label": "Sin cobertura", "count": 0, "breakdown": None, "target": None,
+                                  "target_low": None, "target_high": None, "upside_pct": None}
 
 
-def test_analyze_high_debt_and_unexplained_negative_fcf_caps_health_at_yellow():
-    # Sin dato de flujo operativo, una caja libre negativa no se puede
-    # distinguir de quema de caja real -> se marca por precaución.
-    info = full_info(debtToEquity=251.7, freeCashflow=-45_850_000_000)
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("ORCL")
-    health = result["semaphores"]["health"]
-    assert health["level"] == "yellow"
-    assert health["label"] == "Mixto"
-    assert "deuda muy alta" in health["detail"]
-    assert "flujo de caja libre negativo" in health["detail"]
-    assert health["score"] <= 6  # tope aplicado por el veto, aunque el puntaje crudo sea más alto
+def estado(result, key):
+    return next(i for i in result["checks"]["items"] if i["key"] == key)
 
 
-def test_analyze_orcl_real_profile_debt_flags_but_capex_fcf_does_not():
-    # Caso real reportado: ORCL tiene márgenes/ROE/crecimiento fuertes, deuda
-    # muy alta (251.7) y caja libre negativa (-$45.85B) -- pero su flujo de
-    # caja OPERATIVO es positivo (+$46.94B): la caja libre negativa es por
-    # invertir fuerte en capex de IA, no por quemar caja del negocio. Solo la
-    # deuda debería quedar marcada, no el flujo de caja.
-    info = full_info(sector="Technology", debtToEquity=251.7,
-                     freeCashflow=-45_850_000_000, operatingCashflow=46_940_000_000)
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("ORCL")
-    health = result["semaphores"]["health"]
-    assert health["level"] == "yellow"
-    assert "deuda muy alta" in health["detail"]
-    assert "flujo de caja" not in health["detail"]
+def revisar(ticker="XYZ", **overrides):
+    with patch.object(fundamentals, "_fetch_info", return_value=full_info(**overrides)):
+        return fundamentals.analyze(ticker)
 
 
-def test_analyze_regulated_utility_high_debt_is_not_flagged():
-    # Una utility regulada con deuda alta es normal del negocio (tarifas
-    # garantizadas), no una alerta -- no debería impedir "Saludable".
-    info = full_info(sector="Utilities", debtToEquity=250.0, currentRatio=1.2,
-                     freeCashflow=2_000_000_000, operatingCashflow=3_000_000_000)
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("NEE")
-    health = result["semaphores"]["health"]
-    assert health["level"] == "green"
-    assert health["label"] == "Saludable"
+def test_caja_libre_negativa_sin_dato_operativo_es_alerta():
+    # Sin flujo operativo, una caja libre negativa no se puede distinguir de quema de
+    # caja real: se marca por precaución, junto con la deuda.
+    result = revisar("ORCL", debtToEquity=251.7, freeCashflow=-45_850_000_000)
+    assert result["checks"]["label"] == "2 alertas" and result["checks"]["level"] == "red"
+    assert estado(result, "debt")["state"] == "alert" and "252%" in estado(result, "debt")["text"]
+    assert estado(result, "cash")["state"] == "alert"
 
 
-def test_analyze_debt_not_penalized_in_score_for_exempt_sector():
-    # El mismo dato (deuda alta en un sector donde es normal) no puede ser
-    # "neutral" para el veredicto y "malo" para el puntaje numérico que lo
-    # respalda -- antes, el punto de deuda restaba en el loop de puntaje aunque
-    # el veto ya lo eximiera, contradiciendo el propio veredicto "Saludable".
-    info = full_info(sector="Real Estate", debtToEquity=250.0, currentRatio=1.2)
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("O")
-    debt = next(m for b in result["blocks"] if b["key"] == "debt" for m in b["metrics"] if m["key"] == "debtToEquity")
-    assert debt["status"] == "yellow"  # alto pero normal del sector, no "red"
-    health = result["semaphores"]["health"]
-    assert health["level"] == "green"
-    assert health["label"] == "Saludable"
+def test_caja_libre_negativa_por_inversion_no_es_alerta():
+    # Caso real (ORCL): deuda muy alta y caja libre negativa, pero flujo operativo
+    # positivo. La caja libre negativa es inversión, no quema: solo la deuda alerta.
+    result = revisar("ORCL", debtToEquity=251.7, freeCashflow=-45_850_000_000, operatingCashflow=46_940_000_000)
+    assert result["checks"]["label"] == "1 alerta"
+    assert estado(result, "debt")["state"] == "alert"
+    caja = estado(result, "cash")
+    assert caja["state"] == "note" and "por inversión" in caja["text"] and "46.94B" in caja["text"]
 
 
-def test_analyze_debt_penalized_in_score_for_normal_sector():
-    # Caso de control: en un sector donde la deuda alta SÍ es una alerta, debe
-    # seguir restando puntos y marcando rojo el dato individual, como antes.
-    info = full_info(sector="Technology", debtToEquity=250.0, currentRatio=1.2)
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("XYZ")
-    debt = next(m for b in result["blocks"] if b["key"] == "debt" for m in b["metrics"] if m["key"] == "debtToEquity")
-    assert debt["status"] == "red"
-    assert "deuda muy alta" in result["semaphores"]["health"]["detail"]
+def test_quema_de_caja_real_es_alerta():
+    result = revisar(freeCashflow=-2_000_000_000, operatingCashflow=-500_000_000)
+    assert estado(result, "cash")["state"] == "alert" and "Quema caja" in estado(result, "cash")["text"]
 
 
-def test_analyze_solvency_flags_surface_outside_mixed_positive_branch():
-    # Antes, red_flags solo se mostraba en la rama "buen puntaje + alerta" --
-    # una empresa con señales flojas Y deuda muy alta perdía la advertencia de
-    # deuda por completo (se veía "Señales mixtas" sin mencionar el motivo).
-    info = full_info(
-        sector="Technology", debtToEquity=250.0, currentRatio=1.2, trailingPegRatio=1.5,
-        profitMargins=-0.05, returnOnEquity=-0.05, revenueGrowth=0.10, earningsGrowth=0.15,
-        freeCashflow=2_000_000_000,
-    )
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("XYZ2")
-    health = result["semaphores"]["health"]
-    assert health["level"] == "yellow"
-    assert health["label"] == "Mixto"
-    assert "deuda muy alta" in health["detail"]
+def test_deuda_alta_en_sector_donde_es_normal_se_informa_sin_alertar():
+    for sector in ("Utilities", "Real Estate", "Financial Services"):
+        result = revisar("NEE", sector=sector, debtToEquity=250.0)
+        deuda = estado(result, "debt")
+        assert deuda["state"] == "note" and "habitual en su sector" in deuda["text"]
+        assert result["checks"]["alerts"] == 0
+        metrica = next(m for b in result["blocks"] if b["key"] == "debt" for m in b["metrics"] if m["key"] == "debtToEquity")
+        assert metrica["status"] == "yellow"                          # el punto de color dice lo mismo
 
 
-def test_analyze_negative_margin_caps_health_even_with_good_growth():
-    # Caso real (INTC): márgen neto y ROE negativos (la empresa pierde dinero)
-    # pero con buen crecimiento, deuda baja y caja libre positiva -- antes el
-    # puntaje agregado alcanzaba "Saludable" igual, porque una pérdida neta
-    # pesaba lo mismo que cualquier otra señal floja. Perder dinero debe
-    # impedir "Saludable" sin importar cuántas otras señales sean positivas.
-    info = full_info(profitMargins=-0.20, returnOnEquity=-0.10, revenueGrowth=0.25,
-                      debtToEquity=49.0, currentRatio=1.6)
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
-        result = fundamentals.analyze("INTC")
-    health = result["semaphores"]["health"]
-    assert health["level"] == "yellow"
-    assert health["label"] == "Mixto"
-    assert "pérdidas netas" in health["detail"]
+def test_deuda_alta_en_sector_normal_es_alerta():
+    result = revisar(sector="Technology", debtToEquity=250.0)
+    assert estado(result, "debt")["state"] == "alert"
+    metrica = next(m for b in result["blocks"] if b["key"] == "debt" for m in b["metrics"] if m["key"] == "debtToEquity")
+    assert metrica["status"] == "red"
 
 
-def test_analyze_insufficient_data_for_health():
-    info = {"quoteType": "EQUITY", "trailingPE": 20.0}
-    with patch.object(fundamentals, "_fetch_info", return_value=info):
+def test_perdidas_son_alerta_aunque_lo_demas_vaya_bien():
+    # Caso real (INTC): pierde dinero pero crece, con deuda baja y caja positiva.
+    result = revisar("INTC", profitMargins=-0.20, returnOnEquity=-0.10, revenueGrowth=0.25, debtToEquity=49.0)
+    assert result["checks"]["label"] == "1 alerta"
+    assert estado(result, "profit") == {"key": "profit", "title": "Ganancias", "state": "alert", "text": "Pierde dinero: margen neto -20.0%"}
+
+
+def test_caja_no_se_revisa_en_financieras():
+    # En un banco el flujo de caja incluye depósitos y préstamos: un negativo no es quema.
+    result = revisar("NU", sector="Financial Services", freeCashflow=-600_000_000, operatingCashflow=-9_000_000_000)
+    assert estado(result, "cash")["state"] == "unknown" and "No aplica" in estado(result, "cash")["text"]
+    assert result["checks"]["alerts"] == 0 and result["checks"]["reviewed"] == 2
+
+
+def test_patrimonio_negativo_no_se_interpreta_como_deuda_baja():
+    result = revisar(debtToEquity=-20.0)
+    assert estado(result, "debt")["state"] == "unknown" and "Patrimonio negativo" in estado(result, "debt")["text"]
+
+
+def test_sin_datos_no_hay_nada_que_revisar():
+    with patch.object(fundamentals, "_fetch_info", return_value={"quoteType": "EQUITY", "trailingPE": 20.0}):
         result = fundamentals.analyze("THIN")
-    assert result["semaphores"]["health"]["level"] == "none"
+    assert result["checks"]["level"] == "none" and result["checks"]["label"] == "Sin datos para revisar"
+    assert all(i["state"] == "unknown" for i in result["checks"]["items"])
+
+
+# ── Flujo de caja libre calculado de los estados (no el campo de Yahoo) ──
+
+def flujo_trimestral(valores, fila="Free Cash Flow"):
+    import pandas as pd
+    fechas = pd.to_datetime(["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30"][:len(valores)])
+    return pd.DataFrame([valores], index=[fila], columns=fechas)
+
+
+def test_fcf_suma_los_ultimos_cuatro_trimestres():
+    class FakeTicker:
+        quarterly_cashflow = flujo_trimestral([18.63e9, 19.64e9, 15.80e9, 5.88e9, 25.66e9])
+
+    fcf = fundamentals._free_cashflow(FakeTicker(), {})
+    assert fcf["value"] == pytest.approx(59.95e9)                     # el quinto trimestre (el más viejo) queda fuera
+    assert fcf["period"] == "12 meses hasta 2026-09-30"
+
+
+def test_fcf_se_calcula_de_operativo_menos_capex_si_falta_la_fila():
+    import pandas as pd
+
+    class FakeTicker:
+        quarterly_cashflow = pd.concat([flujo_trimestral([10.0, 10.0, 10.0, 10.0], "Operating Cash Flow"),
+                                        flujo_trimestral([-3.0, -3.0, -3.0, -3.0], "Capital Expenditure")])
+
+    assert fundamentals._free_cashflow(FakeTicker(), {})["value"] == pytest.approx(28.0)
+
+
+def test_fcf_con_trimestres_incompletos_usa_el_ultimo_ejercicio_anual():
+    import math
+
+    class FakeTicker:
+        quarterly_cashflow = flujo_trimestral([5.0, math.nan, 4.0, 3.0, math.nan])   # no hay 4 seguidos
+
+    anual = {"cashflow": {"2024-12-31": {"Operating Cash Flow": 90.0, "Capital Expenditure": -20.0},
+                          "2025-12-31": {"Operating Cash Flow": 100.0, "Capital Expenditure": -30.0}}}
+    fcf = fundamentals._free_cashflow(FakeTicker(), anual)
+    assert fcf["value"] == 70.0 and fcf["period"].startswith("ejercicio anual cerrado el 2025-12-31")
+    assert fundamentals._free_cashflow(object(), {}) is None
+
+
+def test_fcf_de_estados_en_otra_moneda_se_pasa_a_la_del_resumen():
+    # Caso real (VALE): el resumen de Yahoo viene en BRL y los estados en USD. El flujo
+    # operativo de 12 meses de ambos (49.85 vs 9.51) delata la diferencia.
+    import pandas as pd
+
+    class FakeTicker:
+        quarterly_cashflow = pd.concat([flujo_trimestral([1.07, 1.17, 0.69, 0.51]),
+                                        flujo_trimestral([2.52, 2.41, 1.88, 2.70], "Operating Cash Flow")])
+
+    fcf = fundamentals._free_cashflow(FakeTicker(), {}, info_ocf=49.85)
+    assert fcf["value"] == pytest.approx(3.44 * 49.85 / 9.51)
+    assert "convertido" in fcf["period"]
+    # Misma moneda: los dos flujos operativos coinciden y no se toca nada.
+    assert fundamentals._free_cashflow(FakeTicker(), {}, info_ocf=9.6) == {"value": pytest.approx(3.44), "period": "12 meses hasta 2026-09-30"}
+
+
+def test_la_ficha_usa_el_fcf_de_los_estados_y_no_el_de_yahoo():
+    # Caso real: Yahoo daba a GOOGL -1.2 B de "free cash flow" con ~20 B reales.
+    info = full_info(freeCashflow=-1_162_000_000, operatingCashflow=179_550_000_000, financialCurrency="USD")
+    info["_fcf"] = {"value": 19_750_000_000, "period": "12 meses hasta 2026-09-30"}
+    with patch.object(fundamentals, "_fetch_info", return_value=info):
+        result = fundamentals.analyze("GOOGL")
+    fila = next(m for b in result["blocks"] for m in b["metrics"] if m["key"] == "freeCashflow")
+    assert fila["value"] == 19_750_000_000 and fila["status"] == "green"
+    assert "12 meses hasta 2026-09-30" in fila["explanation"]
+    assert estado(result, "cash") == {"key": "cash", "title": "Caja", "state": "ok",
+                                      "text": "Genera caja libre: 19.75B USD (12 meses hasta 2026-09-30)"}
+    # Si de los estados no sale un número, se dice "Sin dato": no se vuelve al de Yahoo.
+    info["_fcf"] = None
+    with patch.object(fundamentals, "_fetch_info", return_value=info):
+        result = fundamentals.analyze("GOOGL", force=True)
+    fila = next(m for b in result["blocks"] for m in b["metrics"] if m["key"] == "freeCashflow")
+    assert fila["display"] == "Sin dato" and estado(result, "cash")["state"] == "unknown"
+
+
+def test_el_crecimiento_se_rotula_como_un_solo_trimestre():
+    result = revisar()
+    etiquetas = {m["key"]: m["label"] for b in result["blocks"] for m in b["metrics"]}
+    assert "último trimestre" in etiquetas["revenueGrowth"] and "último trimestre" in etiquetas["earningsGrowth"]
 
 
 def test_analyze_error_propagates_as_field():

@@ -137,48 +137,37 @@ def build(info, ticker):
         ("stockCompensation", "Remuneración en acciones", "Importe del estado de flujos; puede diluir al accionista aunque no sea salida de efectivo inmediata.", "money"),
     ):
         metric(key, label, latest.get(key), formula, fmt, reason=sector_reason if key in ("roic", "debtEbitda", "ccc", "conversion", "fcfPayout") else None)
-    cagr = None
-    if dates:
-        last = datetime.fromisoformat(dates[-1])
-        for point in history:
-            years = (last-datetime.fromisoformat(point["date"])).days/365.25
-            if 4.9 <= years <= 5.1 and (point["revenue"] or 0) > 0 and (latest["revenue"] or 0) > 0:
-                cagr = (latest["revenue"]/point["revenue"])**(1/years)-1
-    metric("cagr5", "CAGR ingresos 5 años", cagr, "Requiere extremos positivos separados por cinco años completos. No se extrapola un historial más corto.", "pct")
-    for key, label, explanation in (
-        ("wacc", "WACC", "Pendiente de supuestos verificables de coste de deuda, prima de riesgo, tasa libre de riesgo y estructura de capital."),
-        ("spread", "ROIC − WACC", "No se calcula sin WACC documentado; se expresa en puntos porcentuales."),
-        ("altman", "Altman Z-Score", "Pendiente de seleccionar una versión válida para el tipo de empresa; no se aplica una fórmula universal."),
-        ("epsForward", "Crecimiento EPS 3–5 años", "La fuente conectada no ofrece aquí una previsión documentada para ese horizonte."),
-        ("buyback3", "Reducción neta de acciones 3 años", "Pendiente de una serie comparable ajustada por splits y emisiones. No se confunde con recompras brutas."),
-    ):
-        metric(key, label, None, explanation)
     available = sum(m["value"] is not None for m in metrics)
     return {"blocks": [{"key": "advanced", "title": "Métricas avanzadas", "metrics": metrics}],
             "history": history, "as_of": now, "source": source, "currency": financial,
-            "coverage": {"available": available, "total": len(metrics)},
-            "scenario": {"price": number(info.get("currentPrice") or info.get("regularMarketPrice")),
-                         "eps": number(info.get("trailingEps")) if same_currency else None,
-                         "currency": quote_currency, "applicable": not financial_sector,
-                         "note": "Modelo por beneficio por acción y múltiplo de salida; no es DCF. EPS TTM debe ser positivo y estar en la moneda de cotización."}}
+            "coverage": {"available": available, "total": len(metrics)}}
 
 
 # ── P/E actual contra su promedio histórico ─────────────────────────────────
 PE_MIN_POINTS = 250          # ~1 año de sesiones: menos que eso no es un "promedio histórico"
 PE_MAX_EPS_GROWTH = 0.60     # EPS creciendo >60 %/año: el promedio describe otra empresa
 PE_MAX_EPS_DROP = -0.25      # EPS cayendo >25 %/año: el P/E de hoy está inflado por ganancias deprimidas
+PE_MAX_SESGO = 0.25          # promedio a más de 25 % de la mediana: lo arrastran unos pocos días extremos
+EPS_TOLERANCIA = 0.03        # diferencia admitida entre las dos fuentes en un mismo ejercicio
+EPS_REDONDEO = 0.011         # ...o un centavo: el EPS se publica con dos decimales
 _EPOCH = datetime(1970, 1, 1).toordinal()
+
+
+def _dia(fecha):
+    return datetime.fromisoformat(fecha[:10]).toordinal() - _EPOCH
 
 
 def pe_inputs(info):
     """EPS diluido por cierre de ejercicio (más el EPS de los últimos 12 meses) para
-    que el router, que es quien tiene las barras de precio, calcule el promedio."""
+    que el router, que es quien tiene las barras de precio, calcule el promedio.
+    `sec_eps` es la historia larga de SEC EDGAR, todavía sin ajustar por splits."""
     income = info.get("_annual", {}).get("income_stmt", {})
+    sec_eps = (info.get("_sec") or {}).get("eps") or []
     # Estados en otra moneda que la de cotización (TSM en TWD, BABA en CNY): el EPS anual
     # no se puede dividir contra precios en dólares. Sin EPS anual no hay comparativo.
     financial, quote_currency = info.get("financialCurrency"), info.get("currency")
     if financial and quote_currency and financial != quote_currency:
-        income = {}
+        income, sec_eps = {}, []
     eps = {}
     for date, rows in income.items():
         value = number(rows.get("Diluted EPS"))
@@ -186,32 +175,91 @@ def pe_inputs(info):
             value = number(rows.get("Basic EPS"))
         if value is not None:
             eps[date] = value
-    return {"eps": eps, "trailing_eps": number(info.get("trailingEps")),
-            "trailing_pe": number(info.get("trailingPE"))}
+    result = {"eps": eps, "trailing_eps": number(info.get("trailingEps")),
+              "trailing_pe": number(info.get("trailingPE"))}
+    if sec_eps:
+        result["sec_eps"] = sec_eps
+    return result
 
 
-def pe_vs_average(inputs, bars):
+def eps_historico(eps, sec_eps, splits, primer_dia=None):
+    """Alarga el EPS anual de Yahoo (3–4 ejercicios) con el de SEC EDGAR (10 o más).
+
+    El de la SEC viene como se presentó en su día: lo anterior a un split hay que
+    dividirlo por la proporción de cada split posterior a esa presentación. Como
+    comprobación, en los ejercicios que están en las dos fuentes el resultado debe
+    coincidir; si no coincide (o no hay ninguno en común) se devuelve solo el de Yahoo.
+    Devuelve (eps por fecha de cierre, días de cierre que salen de la SEC)."""
+    eps = dict(eps or {})
+    if not eps or not sec_eps or splits is None:
+        return eps, set()
+    ajustado = {}
+    for hecho in sec_eps:
+        try:
+            presentado, valor = _dia(hecho["filed"]), float(hecho["val"])
+            # Un split anterior a los precios guardados no se conoce: ese ejercicio no se usa.
+            if primer_dia is not None and presentado < primer_dia:
+                continue
+            for dia, proporcion in splits:
+                if dia > presentado and proporcion > 0:
+                    valor /= proporcion
+            ajustado[_dia(hecho["fin"])] = (hecho["fin"][:10], valor)
+        except (KeyError, TypeError, ValueError):
+            continue
+    comunes = 0
+    for fecha, valor in eps.items():
+        cerca = [v for dia, (_, v) in ajustado.items() if abs(dia - _dia(fecha)) <= 7]
+        if cerca:
+            comunes += 1
+            if abs(cerca[0] - valor) > max(EPS_TOLERANCIA * abs(valor), EPS_REDONDEO):
+                return eps, set()
+    if not comunes:
+        return eps, set()
+    propios = [_dia(fecha) for fecha in eps]
+    largo = {fecha: valor for dia, (fecha, valor) in ajustado.items()
+             if all(abs(dia - d) > 7 for d in propios)}
+    de_la_sec = {_dia(fecha) for fecha in largo}
+    largo.update(eps)
+    return largo, de_la_sec
+
+
+def pe_vs_average(inputs, bars, splits=None):
     """Promedio del P/E diario (cierre ÷ EPS interpolado entre cierres de ejercicio) y
-    cuánto se aleja el P/E de hoy. None si no hay P/E hoy o si alguna utilidad fue
-    negativa. Si el EPS creció muy rápido el promedio se entrega igual, pero con
-    `reliable: False`: compara contra una empresa con ganancias muy distintas."""
+    cuánto se aleja el P/E de hoy. Solo cuenta el tramo reciente con ganancias: si hubo
+    un ejercicio con pérdidas, el promedio empieza después. None si no hay P/E hoy o no
+    quedan al menos 3 ejercicios. Con EPS creciendo o cayendo muy rápido, o con un
+    promedio arrastrado por pocos días extremos, se entrega con `reliable: False`.
+
+    `splits` (los de `bars`) permite alargar el EPS con el de la SEC hasta 10 años. Si
+    ese promedio largo no es fiable y el corto (solo Yahoo) sí, se entrega el corto:
+    diez años de una empresa que era otra no dicen más que cuatro de la de hoy."""
     current = (inputs or {}).get("trailing_pe")
-    eps = (inputs or {}).get("eps") or {}
-    if current is None or current <= 0 or len(eps) < 3 or not bars:
+    if current is None or current <= 0 or not bars:
         return None
-    anchors = sorted((datetime.fromisoformat(d).toordinal() - _EPOCH, v) for d, v in eps.items())
+    eps, de_la_sec = eps_historico(inputs.get("eps"), inputs.get("sec_eps"), splits, bars[0].t // 86400)
+    largo = _pe_promedio(inputs, bars, eps, de_la_sec)
+    if de_la_sec and not (largo and largo["reliable"]):
+        corto = _pe_promedio(inputs, bars, inputs.get("eps") or {}, set())
+        if corto and (corto["reliable"] or not largo):
+            return corto
+    return largo
+
+
+def _pe_promedio(inputs, bars, eps, de_la_sec):
+    current = inputs["trailing_pe"]
+    if len(eps) < 3:
+        return None
+    anchors = sorted((_dia(d), v) for d, v in eps.items())
     last_day = bars[-1].t // 86400
     trailing = inputs.get("trailing_eps")
     if trailing is not None and last_day > anchors[-1][0]:
         anchors.append((last_day, trailing))
-    if any(v <= 0 for _, v in anchors):
+    perdidas = [i for i, (_, v) in enumerate(anchors) if v <= 0]
+    if perdidas:
+        anchors = anchors[perdidas[-1] + 1:]
+    if len(anchors) < 3:
         return None
-    years = (anchors[-1][0] - anchors[0][0]) / 365.25
-    if years < 1:
-        return None
-    growth = (anchors[-1][1] / anchors[0][1]) ** (1 / years) - 1
-    reliable = PE_MAX_EPS_DROP <= growth <= PE_MAX_EPS_GROWTH
-    values, i = [], 0
+    values, i, first, last = [], 0, None, None
     for bar in bars:
         day = bar.t // 86400
         if day < anchors[0][0] or day > anchors[-1][0]:
@@ -220,8 +268,18 @@ def pe_vs_average(inputs, bars):
             i += 1
         (d0, e0), (d1, e1) = anchors[i], anchors[i + 1]
         values.append(bar.c / (e0 + (e1 - e0) * (day - d0) / (d1 - d0)))
+        first, last = day if first is None else first, day
     if len(values) < PE_MIN_POINTS:
         return None
+    years = (last - first) / 365.25
+    if years < 1:
+        return None
+    # El crecimiento se mide sobre el mismo tramo que se promedia.
+    inicio = next((a for a in reversed(anchors) if a[0] <= first), anchors[0])
+    growth = (anchors[-1][1] / inicio[1]) ** (365.25 / max(anchors[-1][0] - inicio[0], 1)) - 1
     average = sum(values) / len(values)
+    median = sorted(values)[len(values) // 2]
+    reliable = PE_MAX_EPS_DROP <= growth <= PE_MAX_EPS_GROWTH and abs(average / median - 1) <= PE_MAX_SESGO
     return {"average": round(average, 2), "diff_pct": round((current / average - 1) * 100, 1),
-            "years": round(years, 1), "reliable": reliable}
+            "years": round(years, 1), "reliable": reliable,
+            "source": "Yahoo + SEC EDGAR" if any(d >= inicio[0] for d in de_la_sec) else "Yahoo"}
