@@ -42,9 +42,10 @@ def frontend_dir() -> str:
 
 
 def configure_environment() -> None:
-    from app.config import DEV_AUTH_TOKEN
+    from app.config import DEV_AUTH_TOKEN, carpeta_datos_local
 
-    data_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CrossMonitor"
+    # Misma carpeta que el lanzador local (scripts/run_local.py): una sola base en la PC.
+    data_dir = carpeta_datos_local()
     data_dir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("DB_PATH", str(data_dir / "monitor.db"))
     os.environ.setdefault("AUTH_TOKEN", DEV_AUTH_TOKEN)
@@ -101,6 +102,8 @@ def show_error(message: str) -> None:
 def main() -> None:
     try:
         configure_environment()
+        from app import db
+        db.init_db()   # aquí y no solo en el arranque de uvicorn: si falla, se muestra el motivo
         app = build_app()
         threading.Thread(target=open_browser_when_ready, daemon=True).start()
 

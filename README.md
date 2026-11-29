@@ -34,6 +34,8 @@ La sección **Investigación fundamental** está debajo de las métricas básica
 
 Python 3.12, instalar `backend/requirements.txt` y ejecutar `scripts/run_local.py`. El acceso local es automático y limitado a este equipo. Docker conserva `AUTH_TOKEN`. `TWELVE_DATA_KEY` es opcional y no es una contraseña de acceso.
 
+La base vive en `%LOCALAPPDATA%\CrossMonitor\monitor.db` (la misma que usa el `.exe`), fuera de la carpeta del proyecto, y cada día deja una copia en `data/respaldos/`. El esquema son las migraciones numeradas de `backend/app/migraciones/`. El porqué de todo esto está en [docs/DECISIONES.md](docs/DECISIONES.md).
+
 # Cross Monitor — Golden / Death Cross PWA
 
 Monitor de cruces Golden/Death (EMA/SMA 50/200, timeframe diario) con:
@@ -203,8 +205,13 @@ HTTPS es obligatorio: iOS solo permite service workers y push sobre HTTPS.
 | SCAN_DAILY | true | Revisión de lunes a viernes a las 17:00 de Nueva York |
 | SCAN_INTERVAL_MIN | 0 | Intervalo adicional desactivado; solo aplica con SCAN_DAILY=false |
 | SCAN_MARKET_HOURS_ONLY | false | Solo escanear lun-vie 13-22 UTC |
+| DB_PATH | /data/monitor.db | Archivo de la base SQLite |
+| BACKUP_DIR | vacío | Carpeta de respaldos diarios; vacío = `respaldos` junto a la base |
+| BACKUP_KEEP | 2 | Cuántos respaldos diarios conservar |
 
 ## Decisiones
+
+Las decisiones vigentes (estructura, base de datos, qué se midió y qué se descartó) están numeradas en [docs/DECISIONES.md](docs/DECISIONES.md). Las de abajo son las técnicas originales.
 
 - **EMA con semilla SMA**: `ema_series` replica exactamente el JS del
   prototipo (la EMA arranca como SMA de los primeros N valores), para que

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from . import db, market, scheduler
+from . import db, market, respaldo, scheduler
 from .config import get_settings
 from .models import HealthResponse
 from .routers import push, quotes, watchlist
@@ -21,6 +21,7 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    respaldo.respaldar_sin_fallar()
     scheduler.start()
     yield
     scheduler.stop()

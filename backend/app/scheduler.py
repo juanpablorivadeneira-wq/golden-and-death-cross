@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, engine, market, push
+from . import db, engine, market, push, respaldo
 from .config import get_settings
 from .synchronization import serialized
 
@@ -73,6 +73,9 @@ def scan_watchlist() -> dict:
                 summary[key] += partial[key]
 
     push.deliver_alerts()
+    # En el Synology la app no se reinicia a diario: el escaneo es lo que refresca el respaldo.
+    # Como mucho una vez por hora: la pantalla principal pide un escaneo en cada carga.
+    respaldo.respaldar_sin_fallar(espera_minima=3600)
     _last_scan = datetime.now(timezone.utc).isoformat()
     logger.info("Escaneo completo: %s", summary)
     return summary

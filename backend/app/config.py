@@ -1,5 +1,7 @@
 """Configuración de la aplicación vía variables de entorno."""
+import os
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -7,6 +9,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # (scripts/run_local.py, desktop/app_entry.py) cuando no hay .env. Vive aquí
 # para que ambos lo importen en vez de tener cada uno su propia copia.
 DEV_AUTH_TOKEN = "dev-token"
+
+
+def carpeta_datos_local() -> Path:
+    """Dónde viven los datos cuando la app corre en una PC (lanzador local y .exe).
+
+    Fuera de la carpeta del proyecto a propósito: esa carpeta la sincroniza Synology
+    Drive, y una base SQLite abierta no debe sincronizarse archivo por archivo (se puede
+    corromper, y dos equipos con la misma carpeta terminarían pisándose). Lo que sí va a
+    la carpeta sincronizada son los respaldos, que son archivos cerrados.
+    """
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
+    return Path(base) / "CrossMonitor"
 
 
 class Settings(BaseSettings):
@@ -28,6 +42,11 @@ class Settings(BaseSettings):
 
     # Ruta de la base de datos (volumen Docker en producción)
     db_path: str = "/data/monitor.db"
+
+    # Respaldos: carpeta (vacío = "respaldos" junto a la base) y cuántos días conservar.
+    # Pocos a propósito: son para volver atrás tras un daño reciente, no un archivo histórico.
+    backup_dir: str = ""
+    backup_keep: int = 2
 
     # Parámetros por defecto del motor
     default_ma_type: str = "ema"

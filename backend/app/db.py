@@ -1,13 +1,20 @@
-"""SQLite: esquema, semilla inicial y helpers de acceso."""
+"""SQLite: arranque de la base (migraciones + semilla) y helpers de acceso.
+
+El esquema NO vive aquí: son los archivos numerados de `migraciones/`.
+"""
+import logging
 import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
 
+from . import migraciones, respaldo
 from .config import get_settings
 from .synchronization import serialized
 
 SEED_TICKERS = ["QQQ", "META", "GOOGL", "AAPL", "MSFT", "AMD"]
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 
@@ -21,46 +28,34 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+def _tiene_tabla(conn: sqlite3.Connection, nombre: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (nombre,)).fetchone() is not None
+
+
 def init_db() -> None:
     settings = get_settings()
     with _lock, _connect() as conn:
-        conn.executescript("""
-            CREATE TABLE IF NOT EXISTS watchlist (
-                ticker TEXT PRIMARY KEY,
-                current_regime TEXT,
-                last_cross_date TEXT,
-                added_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS push_subscriptions (
-                endpoint TEXT PRIMARY KEY,
-                keys_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS alerts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticker TEXT NOT NULL, regime TEXT NOT NULL, cross_date TEXT NOT NULL,
-                ma_type TEXT NOT NULL, fast_len INTEGER NOT NULL, slow_len INTEGER NOT NULL,
-                price REAL NOT NULL, created_at TEXT NOT NULL,
-                UNIQUE(ticker, regime, cross_date, ma_type, fast_len, slow_len)
-            );
-            CREATE TABLE IF NOT EXISTS alert_deliveries (
-                alert_id INTEGER NOT NULL, endpoint TEXT NOT NULL,
-                PRIMARY KEY(alert_id, endpoint)
-            );
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS watchlist_groups (
-                name TEXT PRIMARY KEY,
-                sort_order INTEGER NOT NULL
-            );
-        """)
-        # Migración: agrega group_name a instalaciones existentes (la tabla
-        # ya pudo haberse creado sin esta columna en una versión anterior).
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(watchlist)")}
-        if "group_name" not in cols:
-            conn.execute("ALTER TABLE watchlist ADD COLUMN group_name TEXT")
+        # Base heredada: creada cuando el esquema vivía en este archivo, sin registro de
+        # migraciones. V001 la adopta tal cual; aquí solo se le pone lo que V001 da por hecho.
+        heredada = _tiene_tabla(conn, "watchlist") and not _tiene_tabla(conn, "schema_version")
+        con_datos = heredada or bool(migraciones.aplicadas(conn))
+
+        def respaldo_previo(pendientes):
+            # Una base que ya tiene datos se copia antes de cambiarle el esquema. Junto a
+            # la base y no en la carpeta configurada: si no se puede copiar, no se migra.
+            if con_datos:
+                destino = respaldo.respaldar(f"antes-de-V{pendientes[0].version:03d}", respaldo.carpeta_local())
+                logger.info("Respaldo antes de migrar: %s", destino)
+            if heredada:   # después de la copia, para que esta guarde el estado original
+                cols = {row["name"] for row in conn.execute("PRAGMA table_info(watchlist)")}
+                if "group_name" not in cols:
+                    conn.execute("ALTER TABLE watchlist ADD COLUMN group_name TEXT")
+                    conn.commit()
+
+        hechas = migraciones.aplicar(conn, antes_de_migrar=respaldo_previo)
+        if hechas:
+            logger.info("Migraciones aplicadas: %s", ", ".join(f"V{v:03d}" for v in hechas))
+
         # Semilla de watchlist solo en la primera ejecución
         count = conn.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0]
         seeded = conn.execute("SELECT value FROM settings WHERE key='seeded'").fetchone()
@@ -71,9 +66,11 @@ def init_db() -> None:
                 [(t, now) for t in SEED_TICKERS],
             )
             conn.execute("INSERT INTO settings (key, value) VALUES ('seeded', '1')")
-        # Migración: la referencia antigua podía incluir una vela intradía.
+        # Corrección de datos de bases heredadas: la referencia antigua podía incluir una
+        # vela intradía. Las bases nuevas nacen sin referencia, así que no la necesitan.
         if not conn.execute("SELECT 1 FROM settings WHERE key='closed_baseline_v1'").fetchone():
-            conn.execute("UPDATE watchlist SET current_regime=NULL, last_cross_date=NULL")
+            if heredada:
+                conn.execute("UPDATE watchlist SET current_regime=NULL, last_cross_date=NULL")
             conn.execute("INSERT INTO settings VALUES ('closed_baseline_v1', '1')")
         # Valores por defecto del motor
         defaults = {

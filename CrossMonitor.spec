@@ -1,7 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('frontend/public', 'frontend_public')]
+# Los .sql de las migraciones no son módulos Python: hay que empaquetarlos como datos,
+# en la misma ruta donde el paquete app.migraciones los busca (junto a su __init__).
+datas = [('frontend/public', 'frontend_public'), ('backend/app/migraciones/*.sql', 'app/migraciones')]
 binaries = []
 hiddenimports = ['uvicorn.logging', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto', 'uvicorn.lifespan.on']
 tmp_ret = collect_all('apscheduler')

@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND_PORT = 8000
@@ -33,7 +34,7 @@ FRONTEND_DIR = os.path.join(ROOT, "frontend", "public")
 BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
 
 sys.path.insert(0, os.path.join(ROOT, "backend"))
-from app.config import DEV_AUTH_TOKEN  # noqa: E402 — requiere el sys.path.insert previo
+from app.config import DEV_AUTH_TOKEN, carpeta_datos_local  # noqa: E402 — requiere el sys.path.insert previo
 
 
 def load_dotenv() -> None:
@@ -49,9 +50,34 @@ def load_dotenv() -> None:
             os.environ.setdefault(key.strip(), value.strip())
 
 
+def prepare_data() -> None:
+    """La base vive fuera de la carpeta del proyecto (que sincroniza Synology Drive); lo
+    que va a la carpeta sincronizada son los respaldos diarios, que son archivos cerrados.
+    La primera vez se trae la base que antes vivía en data/ -- copiándola, sin borrarla."""
+    if "DB_PATH" not in os.environ:
+        destino = carpeta_datos_local() / "monitor.db"
+        anterior = os.path.join(ROOT, "data", "monitor.db")
+        if not destino.exists() and os.path.exists(anterior):
+            from app.respaldo import copiar_base
+            copiar_base(Path(anterior), destino)
+            print(f"Base trasladada: {anterior} -> {destino}")
+        os.environ["DB_PATH"] = str(destino)
+    os.makedirs(os.path.dirname(os.environ["DB_PATH"]) or ".", exist_ok=True)
+    os.environ.setdefault("BACKUP_DIR", os.path.join(ROOT, "data", "respaldos"))
+
+
+def show_error(message: str) -> None:
+    """El lanzador corre sin consola visible (Iniciar Cross Monitor.vbs): el error va a
+    un cuadro de diálogo; si no hay escritorio, a la consola."""
+    print(message, file=sys.stderr)
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, message, "Cross Monitor", 0x10)
+    except Exception:  # noqa: BLE001 — sin Windows o sin escritorio: ya quedó en la consola
+        pass
+
+
 def start_backend() -> None:
-    os.environ.setdefault("DB_PATH", os.path.join(ROOT, "data", "monitor.db"))
-    os.makedirs(os.path.dirname(os.environ["DB_PATH"]), exist_ok=True)
     import uvicorn
     uvicorn.run("app.main:app", host="127.0.0.1", port=BACKEND_PORT, log_level="info")
 
@@ -221,6 +247,16 @@ def main() -> None:
     load_dotenv()
     os.environ.setdefault("AUTH_TOKEN", DEV_AUTH_TOKEN)
     print("Acceso local automático habilitado")
+    # En el hilo principal y antes de abrir nada: si la base no se puede preparar o migrar,
+    # el motivo se muestra. Dentro del hilo del backend el fallo quedaba escondido y la
+    # página, sin backend, mostraba la pantalla de token.
+    try:
+        prepare_data()
+        from app import db
+        db.init_db()
+    except Exception as exc:  # noqa: BLE001
+        show_error(f"Cross Monitor no pudo preparar su base de datos:\n\n{exc}")
+        return
 
     threading.Thread(target=start_backend, daemon=True).start()
 
