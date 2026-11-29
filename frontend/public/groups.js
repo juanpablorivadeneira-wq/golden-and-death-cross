@@ -172,6 +172,9 @@ const WatchlistEdit = {
     el.tabIndex = 0;
     el.setAttribute("role", "button");
     el.addEventListener("keydown", (e) => {
+      // Solo si el foco está en la fila misma: Enter/Espacio sobre el selector de grupo
+      // o el "×" de adentro deben actuar sobre ese control, no seleccionar el ticker.
+      if (e.target !== el) return;
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate(); }
     });
   },

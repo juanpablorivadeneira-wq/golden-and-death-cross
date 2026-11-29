@@ -225,3 +225,33 @@ def test_fundamentals_endpoint_handles_missing_bars(client):
         result = client.get("/api/fundamentals/XXXX", headers=HEADERS)
     assert result.status_code == 200
     assert result.json()["semaphores"]["technical"]["level"] == "none"
+
+
+def test_fundamentals_endpoint_adds_pe_average_to_the_pe_row(client):
+    from app import fundamentals
+
+    fake_analysis = {
+        "ticker": "AAPL", "error": None, "is_fund": False, "sector": "Technology",
+        "semaphores": {"health": {}, "analyst_consensus": {}, "target_price": {}},
+        "pe_inputs": {"eps": {"2022-12-31": 5.0, "2023-12-31": 5.0, "2024-12-31": 5.0},
+                      "trailing_eps": 5.0, "trailing_pe": 30.0},
+        "blocks": [{"key": "valuation", "title": "Valoración", "metrics": [
+            {"key": "trailingPE", "label": "P/E (trailing)", "value": 30.0},
+            {"key": "priceToBook", "label": "P/B", "value": 4.0}]}],
+    }
+    with patch.object(fundamentals, "analyze", return_value=fake_analysis), \
+         patch.object(market, "get_bars", return_value=fake_bars()):
+        metrics = client.get("/api/fundamentals/AAPL", headers=HEADERS).json()["blocks"][0]["metrics"]
+    assert "compare" in metrics[0]            # la fila del P/E siempre lleva la clave (puede ser null)
+    assert "compare" not in metrics[1]
+
+
+def test_un_fallo_del_pe_promedio_no_tumba_la_ficha(client):
+    from app import fundamental_research, fundamentals
+    ficha = {"error": None, "pe_inputs": {}, "semaphores": {},
+             "blocks": [{"metrics": [{"key": "trailingPE", "display": "25.0"}]}]}
+    with patch.object(fundamentals, "analyze", return_value=ficha),          patch.object(market, "get_bars", return_value=fake_bars()),          patch.object(fundamental_research, "pe_vs_average", side_effect=ValueError("fecha rara")):
+        result = client.get("/api/fundamentals/AAPL", headers=HEADERS)
+    assert result.status_code == 200
+    assert result.json()["blocks"][0]["metrics"][0]["compare"] is None
+    assert result.json()["semaphores"]["technical"]["level"]

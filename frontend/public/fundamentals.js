@@ -437,7 +437,19 @@ function renderDetail(data) {
       const value = document.createElement("strong"); value.className = "fm-value"; value.textContent = m.display;
       const caret = document.createElement("span"); caret.className = "fm-caret"; caret.textContent = "▾"; caret.title = "Cómo leer esto";
       const sparkline = buildSparkline(m.trend, INVERT_TREND_FIELDS.has(m.key));
-      main.append(label, value);
+      main.append(label);
+      if (m.compare) {
+        // Único dato comparativo: promedio histórico del P/E y cuánto se aleja el de hoy.
+        const d = Math.round(m.compare.diff_pct) || 0;   // "|| 0" evita el "-0%" de un -0,3
+        const cmp = document.createElement("span");
+        const ok = m.compare.reliable !== false;
+        cmp.className = `fm-compare ${!ok ? "weak" : d >= 10 ? "high" : d <= -10 ? "low" : ""}`;
+        cmp.textContent = `prom. ${m.compare.average.toFixed(1)} · ${d >= 0 ? "+" : ""}${d.toFixed(0)}%${ok ? "" : " *"}`;
+        cmp.title = `Promedio del P/E en los últimos ${m.compare.years} años. Hoy está ${Math.abs(d).toFixed(0)}% ${d >= 0 ? "por encima" : "por debajo"}.`
+          + (ok ? "" : " * Poco comparable: las ganancias por acción cambiaron muy rápido (subieron o cayeron), así que el promedio viene de una empresa muy distinta a la de hoy.");
+        main.append(cmp);
+      }
+      main.append(value);
       if (sparkline) main.append(sparkline);
       main.append(caret);
       const explain = document.createElement("div"); explain.className = "fm-explain hidden"; explain.textContent = m.explanation;

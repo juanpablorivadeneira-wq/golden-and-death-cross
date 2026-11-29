@@ -3,6 +3,7 @@
 Portado exactamente del prototipo cross_monitor_v3.html (JavaScript).
 La EMA usa semilla SMA de los primeros `length` valores, igual que el JS.
 """
+import math
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -82,6 +83,57 @@ def find_crosses(fast: list[Optional[float]], slow: list[Optional[float]],
     return crosses
 
 
+# ── Probabilidad de que el cruce pendiente ocurra en 20 sesiones ────────────
+# Medida con historial (63 activos, 1962-2026, más de 550.000 días por tipo de media)
+# y calibrada fuera de muestra: con los coeficientes de la primera mitad, la segunda
+# dio (% predicho -> % real) EMA 9->8, 22->20, 39->39, 60->61, 78->80, 92->95 y
+# SMA 9->8, 22->23, 40->43, 60->62, 78->78, 96->96. Ordena mejor que la extrapolación
+# lineal de `est_sessions_to_cross` (AUC 0,94 en EMA y 0,98 en SMA, contra 0,87).
+# Solo vale para medias 50/200 diarias, que es donde se midió.
+# Importante: predice el CRUCE, no el retorno posterior (que no resultó distinto
+# de un día cualquiera).
+CROSS_PROB_HORIZON = 20
+CROSS_PROB_ATR = 14
+_CROSS_PROB_COEF = {  # (a, b) de p = 1 / (1 + e^-(a + b·margen)), según media y cruce pendiente
+    ("ema", "golden"): (0.469, 0.919), ("ema", "death"): (0.002, 0.870),
+    ("sma", "golden"): (0.379, 0.945), ("sma", "death"): (-0.106, 0.920),
+}
+
+
+def cross_probability(bars: list[Bar], fast_now: float, slow_now: float, ma_type: str,
+                      fast_len: int, slow_len: int) -> tuple[Optional[float], Optional[float]]:
+    """(probabilidad 0-1, precio necesario) o (None, None) si no aplica.
+
+    El "precio necesario" es el cierre que, sostenido, llevaría las dos medias a
+    cruzarse en exactamente 20 sesiones (álgebra exacta de cada tipo de media). La
+    probabilidad sale del margen del cierre de hoy sobre ese precio, en ATRs."""
+    k = CROSS_PROB_HORIZON
+    if (ma_type, "golden") not in _CROSS_PROB_COEF or (fast_len, slow_len) != (50, 200) or len(bars) < slow_len:
+        return None, None
+    ranges = []
+    for prev, bar in zip(bars[-CROSS_PROB_ATR - 1:-1], bars[-CROSS_PROB_ATR:]):
+        ranges.append(max(bar.h - bar.l, abs(bar.h - prev.c), abs(bar.l - prev.c)))
+    atr = sum(ranges) / len(ranges)
+    if atr <= 0:
+        return None, None
+    gap = fast_now - slow_now
+    if ma_type == "ema":
+        decay_fast = (1 - 2 / (fast_len + 1)) ** k
+        decay_slow = (1 - 2 / (slow_len + 1)) ** k
+        needed = slow_now - gap * decay_fast / (decay_slow - decay_fast)
+    else:
+        # En 20 sesiones cada SMA conserva sus cierres más recientes (30 y 180) y suma 20 nuevos.
+        kept_fast = sum(b.c for b in bars[-(fast_len - k):])
+        kept_slow = sum(b.c for b in bars[-(slow_len - k):])
+        needed = (kept_slow / slow_len - kept_fast / fast_len) / (k * (1 / fast_len - 1 / slow_len))
+    pending = "golden" if gap < 0 else "death"
+    side = 1 if pending == "golden" else -1
+    margin = side * (bars[-1].c - needed) / atr
+    a, b = _CROSS_PROB_COEF[(ma_type, pending)]
+    prob = 1 / (1 + math.exp(-max(-40.0, min(40.0, a + b * margin))))
+    return prob, needed
+
+
 def analyze(ticker: str, bars: list[Bar], ma_type: str,
             fast_len: int, slow_len: int) -> TickerMetrics:
     """Métricas completas de un ticker: régimen, cruce, brecha, convergencia."""
@@ -113,6 +165,8 @@ def analyze(ticker: str, bars: list[Bar], ma_type: str,
             if est_days > 250:
                 est_days = None
 
+    cross_prob, cross_price = cross_probability(bars, fast[n], slow[n], ma_type, fast_len, slow_len)
+
     cross_date = None
     if last:
         cross_date = datetime.fromtimestamp(bars[last["idx"]].t, tz=timezone.utc).strftime("%Y-%m-%d")
@@ -131,6 +185,8 @@ def analyze(ticker: str, bars: list[Bar], ma_type: str,
         gap_pct=gap_pct,
         converging=converging,
         est_sessions_to_cross=est_days,
+        cross_prob=cross_prob,
+        cross_price=cross_price,
     )
 
 

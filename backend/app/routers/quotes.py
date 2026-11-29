@@ -1,9 +1,13 @@
 """Series OHLC + medias + marcadores de cruce para el gráfico, y settings."""
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from .. import db, engine, market
 from ..auth import require_token
 from ..models import OhlcResponse, SettingsPayload
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["quotes"],
                    dependencies=[Depends(require_token)])
@@ -143,7 +147,7 @@ def trullas_diagnostic(interval: str = "1d", ticker: str | None = None,
 @router.get("/fundamentals/{ticker}")
 def get_fundamentals(ticker: str, refresh: bool = False) -> dict:
     from concurrent.futures import ThreadPoolExecutor
-    from .. import fundamentals, technical
+    from .. import fundamental_research, fundamentals, technical
     ticker = ticker.strip().upper()
     # fundamentals.analyze (yfinance .info/recomendaciones/estados financieros)
     # y market.get_bars (5 años de OHLC diario) no dependen entre sí -- en
@@ -159,6 +163,16 @@ def get_fundamentals(ticker: str, refresh: bool = False) -> dict:
         # cualquier ticker con historial, ETFs incluidos.
         try:
             bars = fut_bars.result()
+            # P/E de hoy contra su promedio: necesita el precio diario, que solo está acá.
+            try:
+                compare = fundamental_research.pe_vs_average(result.get("pe_inputs"), bars)
+            except Exception:  # noqa: BLE001 — es un dato de adorno: sin él la ficha sigue sirviendo
+                logger.exception("%s: no se pudo calcular el P/E promedio", ticker)
+                compare = None
+            for block in result.get("blocks", []):
+                for metric in block["metrics"]:
+                    if metric["key"] == "trailingPE":
+                        metric["compare"] = compare
             tech = technical.analyze(bars)
             # El semáforo usa el resumen combinado (medias + osciladores) como
             # nivel/score principal, y guarda el desglose de cada grupo para

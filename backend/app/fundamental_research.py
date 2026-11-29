@@ -161,3 +161,67 @@ def build(info, ticker):
                          "eps": number(info.get("trailingEps")) if same_currency else None,
                          "currency": quote_currency, "applicable": not financial_sector,
                          "note": "Modelo por beneficio por acción y múltiplo de salida; no es DCF. EPS TTM debe ser positivo y estar en la moneda de cotización."}}
+
+
+# ── P/E actual contra su promedio histórico ─────────────────────────────────
+PE_MIN_POINTS = 250          # ~1 año de sesiones: menos que eso no es un "promedio histórico"
+PE_MAX_EPS_GROWTH = 0.60     # EPS creciendo >60 %/año: el promedio describe otra empresa
+PE_MAX_EPS_DROP = -0.25      # EPS cayendo >25 %/año: el P/E de hoy está inflado por ganancias deprimidas
+_EPOCH = datetime(1970, 1, 1).toordinal()
+
+
+def pe_inputs(info):
+    """EPS diluido por cierre de ejercicio (más el EPS de los últimos 12 meses) para
+    que el router, que es quien tiene las barras de precio, calcule el promedio."""
+    income = info.get("_annual", {}).get("income_stmt", {})
+    # Estados en otra moneda que la de cotización (TSM en TWD, BABA en CNY): el EPS anual
+    # no se puede dividir contra precios en dólares. Sin EPS anual no hay comparativo.
+    financial, quote_currency = info.get("financialCurrency"), info.get("currency")
+    if financial and quote_currency and financial != quote_currency:
+        income = {}
+    eps = {}
+    for date, rows in income.items():
+        value = number(rows.get("Diluted EPS"))
+        if value is None:
+            value = number(rows.get("Basic EPS"))
+        if value is not None:
+            eps[date] = value
+    return {"eps": eps, "trailing_eps": number(info.get("trailingEps")),
+            "trailing_pe": number(info.get("trailingPE"))}
+
+
+def pe_vs_average(inputs, bars):
+    """Promedio del P/E diario (cierre ÷ EPS interpolado entre cierres de ejercicio) y
+    cuánto se aleja el P/E de hoy. None si no hay P/E hoy o si alguna utilidad fue
+    negativa. Si el EPS creció muy rápido el promedio se entrega igual, pero con
+    `reliable: False`: compara contra una empresa con ganancias muy distintas."""
+    current = (inputs or {}).get("trailing_pe")
+    eps = (inputs or {}).get("eps") or {}
+    if current is None or current <= 0 or len(eps) < 3 or not bars:
+        return None
+    anchors = sorted((datetime.fromisoformat(d).toordinal() - _EPOCH, v) for d, v in eps.items())
+    last_day = bars[-1].t // 86400
+    trailing = inputs.get("trailing_eps")
+    if trailing is not None and last_day > anchors[-1][0]:
+        anchors.append((last_day, trailing))
+    if any(v <= 0 for _, v in anchors):
+        return None
+    years = (anchors[-1][0] - anchors[0][0]) / 365.25
+    if years < 1:
+        return None
+    growth = (anchors[-1][1] / anchors[0][1]) ** (1 / years) - 1
+    reliable = PE_MAX_EPS_DROP <= growth <= PE_MAX_EPS_GROWTH
+    values, i = [], 0
+    for bar in bars:
+        day = bar.t // 86400
+        if day < anchors[0][0] or day > anchors[-1][0]:
+            continue
+        while i < len(anchors) - 2 and day > anchors[i + 1][0]:
+            i += 1
+        (d0, e0), (d1, e1) = anchors[i], anchors[i + 1]
+        values.append(bar.c / (e0 + (e1 - e0) * (day - d0) / (d1 - d0)))
+    if len(values) < PE_MIN_POINTS:
+        return None
+    average = sum(values) / len(values)
+    return {"average": round(average, 2), "diff_pct": round((current / average - 1) * 100, 1),
+            "years": round(years, 1), "reliable": reliable}

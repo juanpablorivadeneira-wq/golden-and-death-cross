@@ -78,3 +78,74 @@ def test_fetch_missing_statements_and_invalid_denominators():
 def test_no_mixing_dates_for_roic():
     info=fixture();del info["_annual"]["balance_sheet"]["2023-12-31"]
     assert metrics(build(info,"TEST"))["roic"]["value"] is None
+
+
+# ── P/E actual contra su promedio histórico ──────────────────────────────────
+import pytest  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from datetime import date, timedelta  # noqa: E402
+
+from app.fundamental_research import pe_inputs, pe_vs_average  # noqa: E402
+
+
+def _bars(start, days, close):
+    epoch = date(1970, 1, 1)
+    return [SimpleNamespace(t=((start + timedelta(days=i)) - epoch).days * 86400, c=close)
+            for i in range(days)]
+
+
+def _pe_inputs(eps, trailing_eps=None, trailing_pe=30.0):
+    return {"eps": eps, "trailing_eps": trailing_eps, "trailing_pe": trailing_pe}
+
+
+def test_pe_average_with_flat_eps_is_price_over_eps():
+    eps = {"2022-12-31": 5.0, "2023-12-31": 5.0, "2024-12-31": 5.0}
+    out = pe_vs_average(_pe_inputs(eps, trailing_pe=30.0), _bars(date(2022, 6, 1), 1000, 100.0))
+    assert out["average"] == pytest.approx(20.0)
+    assert out["diff_pct"] == pytest.approx(50.0)
+    assert out["years"] == pytest.approx(2.0, abs=0.1)
+
+
+def test_pe_average_interpolates_eps_between_fiscal_years():
+    eps = {"2022-12-31": 4.0, "2023-12-31": 5.0, "2024-12-31": 6.0}
+    out = pe_vs_average(_pe_inputs(eps, trailing_pe=20.0), _bars(date(2022, 12, 31), 732, 100.0))
+    # EPS va de 4 a 6: el P/E diario baja de 25 a 16,7 y su promedio queda entre ambos
+    assert 100 / 6 < out["average"] < 25
+    assert out["average"] == pytest.approx(20.3, abs=0.4)
+
+
+def test_pe_average_not_given_when_it_would_mislead():
+    bars = _bars(date(2022, 6, 1), 1000, 100.0)
+    flat = {"2022-12-31": 5.0, "2023-12-31": 5.0, "2024-12-31": 5.0}
+    assert pe_vs_average(_pe_inputs(flat, trailing_pe=None), bars) is None           # pérdidas hoy: sin P/E
+    assert pe_vs_average(_pe_inputs({**flat, "2023-12-31": -1.0}), bars) is None     # un año con pérdidas
+    assert pe_vs_average(_pe_inputs({"2023-12-31": 5.0, "2024-12-31": 5.0}), bars) is None  # menos de 3 ejercicios
+    assert pe_vs_average(_pe_inputs(flat), bars[:100]) is None                       # muy pocas sesiones
+    assert pe_vs_average(None, bars) is None
+
+
+def test_pe_average_is_flagged_unreliable_when_eps_grew_too_fast():
+    bars = _bars(date(2022, 6, 1), 1000, 100.0)
+    fast = pe_vs_average(_pe_inputs({"2022-12-31": 1.0, "2023-12-31": 3.0, "2024-12-31": 9.0}), bars)  # EPS x3 por año
+    steady = pe_vs_average(_pe_inputs({"2022-12-31": 5.0, "2023-12-31": 5.5, "2024-12-31": 6.0}), bars)
+    falling = pe_vs_average(_pe_inputs({"2022-12-31": 8.0, "2023-12-31": 4.0, "2024-12-31": 2.0}), bars)  # EPS a la mitad por año
+    assert fast["reliable"] is False and fast["average"] > 0
+    assert falling["reliable"] is False
+    assert steady["reliable"] is True
+
+
+def test_pe_inputs_reads_diluted_then_basic_eps():
+    info = {"_annual": {"income_stmt": {"2023-12-31": {"Diluted EPS": 5.0, "Basic EPS": 5.2},
+                                        "2024-12-31": {"Basic EPS": 6.1},
+                                        "2022-12-31": {"Total Revenue": 10}}},
+            "trailingEps": 6.5, "trailingPE": 22.0}
+    assert pe_inputs(info) == {"eps": {"2023-12-31": 5.0, "2024-12-31": 6.1}, "trailing_eps": 6.5, "trailing_pe": 22.0}
+
+
+def test_pe_inputs_sin_eps_anual_si_los_estados_estan_en_otra_moneda():
+    from app.fundamental_research import pe_inputs
+    anual = {"income_stmt": {"2023-12-31": {"Diluted EPS": 32.0}, "2024-12-31": {"Diluted EPS": 45.0}}}
+    base = {"_annual": anual, "trailingEps": 9.0, "trailingPE": 25.0}
+    assert pe_inputs({**base, "currency": "USD", "financialCurrency": "TWD"})["eps"] == {}      # TSM: no se mezcla
+    assert len(pe_inputs({**base, "currency": "USD", "financialCurrency": "USD"})["eps"]) == 2
+    assert len(pe_inputs(base)["eps"]) == 2                                                     # sin dato de moneda: se asume igual

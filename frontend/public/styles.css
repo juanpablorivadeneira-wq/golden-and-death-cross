@@ -223,6 +223,8 @@
 .wg-title { font:650 11px var(--sans); letter-spacing:.4px; text-transform:uppercase; color:var(--muted); }
 .wg-count { font:11px var(--mono); color:var(--muted); margin-left:auto; }
 .wg-actions { display:flex; gap:2px; margin-left:6px; }
+.wg-actions .wg-icon-btn:last-child { margin-left:10px; }
+.wg-actions .wg-icon-btn:last-child:hover { background:var(--death-dim); color:var(--death); }
 .wg-icon-btn { border:0; background:none; padding:2px 4px; font-size:11px; color:var(--muted); border-radius:5px; }
 .wg-icon-btn:hover { background:#ffffff12; color:var(--text); }
 .wg-empty { padding:12px 14px; font-size:11px; color:var(--muted); line-height:1.5; }
@@ -419,13 +421,98 @@ dd.rs-strong, dd.rs-neutral, dd.rs-weak { border:0; }
 .video-pair .video-missing { margin:0; }
 @media (max-width:760px) { .video-pair { grid-template-columns:1fr; padding:12px; } }
 
-/* Cross Monitor: orden por próximo cruce (selector en la fila de filtros y etiqueta de días en cada fila) */
-.filter-row.has-order{align-items:center}
-.filter-row.has-order button{padding:6px 7px}
-.view-select{margin-left:auto;font-size:10px;padding:5px 2px;min-width:0;width:80px;color:var(--gold);border-color:#e7c46a40}
-.eta{font:600 10px var(--mono);border-radius:5px;padding:2px 6px;margin-right:8px;white-space:nowrap}
-.eta.dn{color:var(--death);background:var(--death-dim)}.eta.up{color:var(--gold);background:var(--gold-dim)}.eta.no{color:var(--muted);background:#ffffff08;font-weight:400}
-.eta.hot{box-shadow:0 0 0 1px currentColor}
-/* Modo edición: el "×" va en su propia columna para que la fila no crezca (antes caía a una 3.ª línea y toda la lista saltaba) */
-.editing .card-row{grid-template-columns:12px 1fr auto auto auto}
-.editing .card-row .remove{grid-column:5;grid-row:1/3;align-self:center}
+/* Cross Monitor (escritorio): la lista ocupa todo el alto de la página y el historial
+   de señales va debajo del gráfico, en la columna derecha. En móvil no cambia. */
+@media (min-width:761px){
+  body.cross main{height:auto}
+  body.cross .watch-panel{grid-row:1 / span 3;display:flex;flex-direction:column}
+  /* height:0 + flex:1: la lista llena el alto que dan el gráfico y el historial, sin empujarlo; si hay más tickers, scroll interno */
+  body.cross .watch-panel .watchlist{flex:1 1 0;height:0;min-height:398px}
+  body.cross .chart-panel{grid-column:2;grid-row:1;min-height:700px}
+  body.cross main > .bottom-grid{grid-column:2;grid-row:2;margin-top:0}
+  body.cross main > .activity{grid-column:2;grid-row:3;margin:0}
+}
+
+/* Grupos (Cross, Radar, Fundamental): encabezado propio y un solo estilo en todas las páginas.
+   Antes: fondo casi igual al del panel, título gris y flechas de otro color. */
+.wg-section{border-top:0}
+.wg-section + .wg-section{margin-top:6px}
+.wg-header{position:relative;min-height:34px;padding:7px 12px 7px 15px;background:#1a2431;border-top:1px solid #2c3948;border-bottom:1px solid #00000040}
+.wg-header::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:#789efa}
+.wg-header:hover{background:#1f2a39}
+.wg-chev{color:#9db6f7;font-size:11px}
+.wg-title{font:700 10.5px var(--sans);letter-spacing:1px;color:var(--text)}
+.wg-count{margin-left:auto;font:600 10px var(--mono);padding:1px 7px;border-radius:999px;color:var(--muted);background:#ffffff0d}
+.wg-icon-btn{color:var(--muted);font-family:'Segoe UI Symbol',var(--sans);font-variant-emoji:text}
+
+/* Cross Monitor en pantallas medianas/móvil: el historial a una columna (en 404 px quedaba de 95 px) y sin huecos dobles */
+@media (min-width:761px) and (max-width:1199px){
+  body.cross main > .bottom-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:760px){
+  body.cross main > .bottom-grid{margin-top:0}
+  body.cross main > .activity{margin:0 0 20px}
+}
+
+/* Radar MA 200, Análisis Fundamental y David Trullás: el menú lateral CRECE con la cantidad de activos
+   (antes una caja de alto fijo con scroll interno). El gráfico/detalle de la derecha queda a la vista al bajar. */
+@media (min-width:761px){
+  body.radar200 main, body.trullas main{height:auto;grid-template-rows:auto;align-items:start}
+  body.radar200 .watch-panel, body.trullas .watch-panel{height:auto}
+  body.radar200 .watch-panel .watchlist, body.trullas .watch-panel .watchlist{flex:none;height:auto;min-height:0;overflow:visible}
+  body.radar200 .chart-panel, body.trullas .chart-panel{position:sticky;top:var(--sticky-top,97px);height:640px}
+  body.trullas .diag-panel{position:sticky;top:var(--sticky-top,97px);max-height:calc(100vh - var(--sticky-top,97px) - 12px);overflow:auto}
+}
+@media (min-width:761px) and (max-width:1280px){
+  body.trullas main{grid-template-rows:max-content 1fr}
+  body.trullas .watch-panel{grid-row:1 / span 2}
+  body.trullas .chart-panel{grid-column:2;grid-row:1}
+  body.trullas .diag-panel{grid-column:2;grid-row:2;position:static;max-height:none;overflow:visible}
+}
+@media (max-width:760px){
+  body.radar200 .watch-panel .watchlist, body.trullas .watch-panel .watchlist{height:auto;min-height:0;overflow:visible}
+}
+body.fundamentals #fund-list{height:auto;min-height:0;overflow:visible}
+
+/* Análisis Fundamental: P/E de hoy contra su promedio histórico (un solo dato en la fila) */
+.fm-compare{font:11px var(--mono);color:var(--muted);white-space:nowrap;padding:2px 7px;border-radius:5px;background:#ffffff0a}
+.fm-compare.high{color:#ee8791;background:var(--death-dim)}
+.fm-compare.low{color:#72c8a6;background:var(--ok-dim)}
+.fm-compare.weak{background:none;border:1px dashed var(--line)}
+
+/* Fundamental en móvil: con align-items:start el panel de detalle colapsaba a ~22 px de ancho */
+@media (max-width:760px){ .fundamentals main{align-items:stretch} }
+
+/* Cross Monitor: lista de próximos cruces. Un punto = régimen de hoy; frase + barra = lo que viene.
+   Dorado = Golden, rojo = Death, gris = sin evento. El precio nunca lleva color. */
+.order-row{display:flex;margin:0 12px 10px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.order-row button{flex:1 1 auto;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:11px;padding:8px 4px;white-space:nowrap}
+.order-row button + button{border-left:1px solid var(--line)}
+.order-row button.active{background:#e7c46a15;color:var(--gold);font-weight:600}
+.pc-section{display:flex;align-items:baseline;gap:8px;padding:9px 14px;background:#1a2431;border-top:1px solid #2c3948;border-bottom:1px solid #00000040}
+.pc-section .t{font:700 10.5px var(--sans);letter-spacing:.8px;text-transform:uppercase;color:var(--text);white-space:nowrap}
+.pc-section.golden .t{color:var(--gold)}.pc-section.death .t{color:var(--death)}
+.pc-section .h{flex:1;min-width:0;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-section .n{margin-left:auto;font:600 10px var(--mono);color:var(--muted)}
+.pc-none{padding:9px 14px;font-size:11px;color:var(--muted)}
+body.cross .watch-panel .card{padding:9px 14px 10px}
+body.cross .card:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.pc-top{display:flex;align-items:baseline;gap:8px}
+.pc-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--line)}
+.pc-dot.golden{background:var(--gold)}.pc-dot.death{background:var(--death)}
+.pc-top .ticker{font:600 13px var(--mono)}
+.pc-top .sess-mini{font-size:10.5px;color:var(--muted);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pc-top .sess-mini.fresh{color:var(--gold);font-weight:600}
+.pc-top .price{margin-left:auto;font:13px var(--mono)}
+.pc-top .retry{margin-left:auto}
+.pc-top .remove{align-self:center;margin-left:6px;padding:0 6px;height:16px;line-height:14px}
+.pc-bottom{display:flex;align-items:center;gap:10px;margin:5px 0 0 16px}
+.pc-status{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-status.golden{color:var(--gold);font-weight:600}.pc-status.death{color:var(--death);font-weight:600}
+.pc-bar{margin-left:auto;flex:0 0 88px;height:5px;border-radius:3px;background:var(--line);overflow:hidden}
+.pc-bar i{display:block;height:100%;border-radius:3px}
+.pc-bar.golden i{background:var(--gold)}.pc-bar.death i{background:var(--death)}
+/* Con "Editar lista" el selector de grupo ocupa el lugar de la segunda línea: la fila no cambia de alto. */
+.card > .wg-picker-card{display:none;margin:3px 0 0 16px;width:calc(100% - 16px);height:18px;padding:0 5px}
+.editing .card > .wg-picker-card{display:block}
+.editing .card > .pc-bottom{display:none}

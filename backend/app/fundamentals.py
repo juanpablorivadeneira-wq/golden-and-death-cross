@@ -502,10 +502,11 @@ def analyze(ticker: str, force: bool = False) -> dict:
     is_fund = quote_type not in ("EQUITY",)
     price = info.get("currentPrice") or info.get("regularMarketPrice")
 
-    from .fundamental_research import build
+    from .fundamental_research import build, pe_inputs
     research = None if is_fund else build(info, ticker)
     result = {
         "research": research,
+        "pe_inputs": None if is_fund else pe_inputs(info),
         "ticker": ticker,
         "error": None,
         "quote_type": quote_type,

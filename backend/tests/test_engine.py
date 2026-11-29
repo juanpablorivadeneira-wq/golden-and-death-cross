@@ -120,3 +120,63 @@ def test_sma_vs_ema_distintas():
     ema_f, _ = compute_mas(closes, "ema", FAST, SLOW)
     sma_f, _ = compute_mas(closes, "sma", FAST, SLOW)
     assert ema_f[-1] != pytest.approx(sma_f[-1])
+
+
+# ── Probabilidad de cruce en 20 sesiones ─────────────────────────────────────
+from app.engine import cross_probability  # noqa: E402
+
+
+def _emas_now(closes):
+    fast, slow = compute_mas(closes, "ema", 50, 200)
+    return fast[-1], slow[-1]
+
+
+def test_precio_necesario_produce_el_cruce_en_20_sesiones():
+    # Death (EMA 50 bajo EMA 200): si el cierre se sostiene en el "precio
+    # necesario", las dos EMAs deben igualarse exactamente en la sesión 20.
+    closes = trend_series(300, 200, 100)
+    fast, slow = _emas_now(closes)
+    assert fast < slow
+    _, needed = cross_probability(make_bars(closes), fast, slow, "ema", 50, 200)
+    for _ in range(20):
+        fast += (needed - fast) * 2 / 51
+        slow += (needed - slow) * 2 / 201
+    assert fast == pytest.approx(slow, rel=1e-9)
+
+
+def test_probabilidad_sube_cuando_el_precio_se_acerca_al_cruce():
+    base = trend_series(300, 200, 100)
+    fast, slow = _emas_now(base)
+    lejos = cross_probability(make_bars(base[:-1] + [100.0]), fast, slow, "ema", 50, 200)[0]
+    cerca = cross_probability(make_bars(base[:-1] + [200.0]), fast, slow, "ema", 50, 200)[0]
+    assert 0 <= lejos < cerca <= 1
+    assert lejos < 0.05 and cerca > 0.95
+
+
+def test_probabilidad_con_margen_cero_es_la_del_coeficiente():
+    closes = trend_series(300, 100, 200)          # Golden: el cruce pendiente es Death
+    fast, slow = _emas_now(closes)
+    _, needed = cross_probability(make_bars(closes), fast, slow, "ema", 50, 200)
+    prob, _ = cross_probability(make_bars(closes[:-1] + [needed]), fast, slow, "ema", 50, 200)
+    assert prob == pytest.approx(1 / (1 + 2.718281828459045 ** -0.002), abs=1e-6)
+
+
+def test_sma_precio_necesario_produce_el_cruce_en_20_sesiones():
+    closes = trend_series(300, 200, 100)
+    fast, slow = compute_mas(closes, "sma", 50, 200)
+    assert fast[-1] < slow[-1]
+    prob, needed = cross_probability(make_bars(closes), fast[-1], slow[-1], "sma", 50, 200)
+    after = closes + [needed] * 20
+    assert sum(after[-50:]) / 50 == pytest.approx(sum(after[-200:]) / 200, rel=1e-9)
+    assert 0 <= prob <= 1
+
+
+def test_probabilidad_solo_con_medias_50_200():
+    closes = trend_series(300, 200, 100)
+    fast, slow = _emas_now(closes)
+    bars = make_bars(closes)
+    assert cross_probability(bars, fast, slow, "ema", 20, 100) == (None, None)
+    assert cross_probability(bars, fast, slow, "wma", 50, 200) == (None, None)
+    assert analyze("X", bars, "ema", 20, 100).cross_prob is None
+    assert 0 <= analyze("X", bars, "ema", 50, 200).cross_prob <= 1
+    assert 0 <= analyze("X", bars, "sma", 50, 200).cross_prob <= 1

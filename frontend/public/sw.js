@@ -4,7 +4,7 @@
 // - notificaciones push del servidor
 "use strict";
 
-const CACHE = "cross-monitor-v10";
+const CACHE = "cross-monitor-v11";
 const STATIC_ASSETS = [
   "/",
   "/index.html",
@@ -15,6 +15,7 @@ const STATIC_ASSETS = [
   "/trullas.html",
   "/trullas.js",
   "/groups.js",
+  "/cross-order.js",
   "/styles.css",
   "/app.js",
   "/manifest.json",

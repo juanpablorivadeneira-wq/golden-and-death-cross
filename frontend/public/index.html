@@ -11,9 +11,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=radar-47">
+<link rel="stylesheet" href="styles.css?v=radar-60-g2">
 </head>
-<body>
+<body class="cross">
 
 <div class="auth-overlay hidden" id="auth-overlay">
   <div class="auth-box">
@@ -36,28 +36,29 @@
   <article><span>EN SEGUIMIENTO</span><strong id="count-all">—</strong><small>Activos en tu lista</small></article>
   <article class="gold-stat"><span>↗ GOLDEN</span><strong id="count-golden">—</strong><small>Media rápida sobre la lenta</small></article>
   <article class="red-stat"><span>↘ DEATH</span><strong id="count-death">—</strong><small>Media rápida bajo la lenta</small></article>
-  <article><span>◎ EN CONVERGENCIA</span><strong id="count-near">—</strong><small>Brecha ≤ 1% y acercándose</small></article>
+  <article><span>◎ POR CRUZAR</span><strong id="count-near">—</strong><small>Golden o Death probable en 20 sesiones</small></article>
 </section>
 <div class="status-bar" role="status"><span id="status-text">Conectando con tus activos…</span><span>Consulta: <span id="last-update">—</span></span></div>
 <main>
   <section class="watch-panel"><div class="panel-heading"><div><div class="eyebrow">RADAR</div><h2>Tu seguimiento</h2></div><button id="edit-btn" class="quiet">Editar lista</button></div>
     <div class="add-row"><input id="ticker-input" type="text" placeholder="Símbolo, ej. NVDA" maxlength="10" aria-label="Símbolo para agregar"><button id="add-btn" class="primary">+ Agregar</button><button id="add-group-btn" class="quiet">+ Grupo</button></div>
-    <div class="filter-row has-order" role="group" aria-label="Filtrar activos"><button class="active" data-filter="all">Todos</button><button data-filter="golden">Golden</button><button data-filter="death">Death</button><button data-filter="near">Cerca</button><select id="view-select" class="view-select" aria-label="Orden dentro de cada grupo" title="Orden dentro de cada grupo. Por cruce: primero los que van a cruzar a la baja, luego a la alza, luego sin cruce a la vista; el más cercano arriba"><option value="normal">Normal</option><option value="cruce">Por cruce</option></select></div>
+    <div class="order-row" role="group" aria-label="Ordenar la lista"><button data-order="cruces" class="active" aria-pressed="true" title="Primero los que están por cruzar a Golden, luego los que ya están en Golden (el más reciente arriba) y al final los Death sin giro">Próximos cruces</button><button data-order="riesgo" aria-pressed="false" title="Primero los Golden que están por cruzar a Death, luego los que ya están en Death (el más reciente arriba) y al final los Golden firmes">Riesgo</button><button data-order="grupos" aria-pressed="false" title="Tus grupos, con el mismo orden de próximos cruces dentro de cada uno">Mis grupos</button></div>
     <div id="watchlist" class="watchlist"><div class="empty">Preparando tu radar…</div></div>
-    <div class="watch-foot">El régimen describe la posición de las medias, no una señal nueva.</div>
+    <div class="watch-foot">La barra es la probabilidad histórica de que ese cruce ocurra en 20 sesiones. Anticipa el cruce, no una ganancia: en 60 años de datos el cruce no mejoró el retorno posterior, y en Death hubo más caídas fuertes.</div>
   </section>
   <section class="chart-panel"><div class="chart-head"><div><div class="eyebrow">EVOLUCIÓN DEL PRECIO</div><div id="chart-title">Selecciona un activo</div></div><label class="ma-control">Medias <select id="ma-type"><option value="ema">EMA</option><option value="sma">SMA</option></select><span id="ma-subtitle">50 / 200 · Diario</span></label></div>
     <div id="selected-metrics" class="selected-metrics"></div>
     <div class="chart-tools"><div class="legend"><span><i class="sw fast"></i><span id="legend-fast">EMA 50</span></span><span><i class="sw slow"></i><span id="legend-slow">EMA 200</span></span><span>▲ Golden · ▼ Death</span></div><div class="range-buttons"><button data-range="63">3M</button><button data-range="126">6M</button><button class="active" data-range="252">1A</button><button data-range="0">Todo</button></div></div>
     <div id="own-chart"></div><div class="chart-caption" id="chart-caption">Las señales se confirman con sesiones cerradas. La sesión en curso puede cambiar.</div>
   </section>
-</main>
 <section class="bottom-grid"><article class="history-panel" id="history-panel"><div class="panel-heading"><div><div class="eyebrow">SEÑALES CONFIRMADAS</div><h2>Historial de alertas</h2></div><span class="subtle">Guardado en este servidor</span></div><div id="alert-history" class="history-list"><div class="empty">Cargando historial…</div></div></article><article class="notification-panel"><div class="eyebrow">NO PIERDAS EL SIGUIENTE CRUCE</div><h2>Tu vigilancia diaria</h2><p id="push-status">Comprobando notificaciones…</p><button id="notif-btn">Activar notificaciones</button><p class="fine">El servidor debe permanecer encendido. La revisión diaria no consume tokens de IA.</p></article></section>
 <details class="activity"><summary>Actividad de esta sesión</summary><div class="alert-log" id="alert-log"><div class="entry">Registro de operaciones y conexión</div></div></details>
+</main>
 <footer><span>CROSS MONITOR <b> / </b> Lectura técnica, con contexto.</span><span>La convergencia es una estimación, no una garantía de cruce.</span></footer>
 </div>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
-<script src="groups.js?v=3"></script>
-<script src="app.js?v=radar-12"></script>
+<script src="groups.js?v=4"></script>
+<script src="cross-order.js?v=2"></script>
+<script src="app.js?v=radar-20"></script>
 </body>
 </html>

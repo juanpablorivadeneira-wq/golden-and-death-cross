@@ -47,8 +47,7 @@ const state = {
   groups: [],
   selected: null,
   refreshing: false,
-  filter: "all",
-  view: "normal",     // "normal" | "cruce": orden dentro de cada grupo
+  order: "cruces",    // "cruces" | "riesgo" | "grupos": cómo se ordena la lista
   chartRange: 252,
 
   chart: null, priceSeries: null, fastSeries: null, slowSeries: null,
@@ -174,8 +173,6 @@ async function refreshAll() {
 // ═══════════════════════════════════════════════════════
 //  WATCHLIST
 // ═══════════════════════════════════════════════════════
-const expanded = new Set();
-
 function renderWatchlist() {
   updateSummary();
   const el = document.getElementById("watchlist");
@@ -184,17 +181,30 @@ function renderWatchlist() {
     el.innerHTML = '<div class="empty">Agrega un ticker para comenzar el monitoreo.</div>';
     return;
   }
-  const visible = state.tickers.filter(d => state.filter === "all" || (state.filter === "near" ? isNear(d) : !d.error && d.regime === state.filter));
-  if (!visible.length) { el.innerHTML = '<div class="empty">No hay activos en este filtro.<br>Prueba con Todos.</div>'; return; }
-  // El orden por próximo cruce se aplica ANTES de repartir en grupos: bucket()
-  // conserva el orden de entrada, así que los grupos del usuario (FANGS, etc.)
-  // quedan igual y solo se reordenan sus tickers por dentro.
-  const ordered = state.view === "cruce" ? [...visible].sort(byNextCross) : visible;
+  if (state.order !== "grupos") {
+    // Lista plana en tres secciones (ver cross-order.js): lo más cercano a cruzar arriba.
+    for (const sec of CrossOrder.sections(state.tickers, state.order)) {
+      const head = document.createElement("div"); head.className = `pc-section ${sec.tone}`; head.title = sec.hint;
+      const title = document.createElement("span"); title.className = "t"; title.textContent = sec.title;
+      const hint = document.createElement("span"); hint.className = "h"; hint.textContent = sec.hint;
+      const count = document.createElement("span"); count.className = "n"; count.textContent = sec.items.length;
+      head.append(title, hint, count);
+      el.appendChild(head);
+      if (!sec.items.length) {
+        const empty = document.createElement("div"); empty.className = "pc-none"; empty.textContent = "Ninguno por ahora.";
+        el.appendChild(empty);
+      }
+      for (const d of sec.items) el.appendChild(buildCard(d));
+    }
+    return;
+  }
+  // "Mis grupos": los grupos del usuario, y dentro de cada uno el mismo orden de próximos cruces.
+  const rank = CrossOrder.rank(state.tickers);
+  const ordered = [...state.tickers].sort((a, b) => rank.get(a.ticker) - rank.get(b.ticker));
   const sections = WatchlistGroups.bucket(ordered, state.groups);
   for (const section of sections) {
-    // "Sin categoría" solo se muestra si tiene tickers; un grupo real se
-    // muestra aunque esté vacío (recién creado, o vacío por el filtro
-    // actual) para poder seguir renombrándolo/eliminándolo.
+    // "Sin categoría" solo se muestra si tiene tickers; un grupo real se muestra
+    // aunque esté vacío (recién creado) para poder renombrarlo o eliminarlo.
     if (!section.items.length && !section.name) continue;
     if (!section.name && state.groups.length === 0) {
       for (const d of section.items) el.appendChild(buildCard(d));
@@ -207,122 +217,60 @@ function renderWatchlist() {
     });
     if (!section.items.length) {
       const empty = document.createElement("div"); empty.className = "wg-empty";
-      empty.textContent = "Sin tickers en este grupo todavía — asígnalos desde el selector de cada ticker.";
+      empty.textContent = "Sin tickers en este grupo todavía — asígnalos con «Editar lista».";
       body.appendChild(empty);
     }
     for (const d of section.items) body.appendChild(buildCard(d));
   }
 }
-// Próximo cruce según lo que ya calcula el backend: régimen Golden con medias
-// convergiendo -> el próximo cruce será bajista (Death); régimen Death
-// convergiendo -> alcista (Golden). Sin estimación (medias que se separan o
-// más de 250 sesiones) = sin cruce a la vista.
-function crossKind(d) {
-  if (d.error) return "error";
-  if (d.est_sessions_to_cross == null) return "none";
-  return d.regime === "golden" ? "bearish" : "bullish";
-}
-const CROSS_KIND_RANK = { bearish: 0, bullish: 1, none: 2, error: 3 };
 
-// Primero los cruces bajistas próximos, luego los alcistas, luego sin cruce a
-// la vista; dentro de cada bloque, el más cercano arriba (y en "sin cruce" los
-// que convergen lento antes, con la brecha más chica primero).
-function byNextCross(a, b) {
-  const ka = crossKind(a), kb = crossKind(b);
-  if (ka !== kb) return CROSS_KIND_RANK[ka] - CROSS_KIND_RANK[kb];
-  if (ka === "bearish" || ka === "bullish") return a.est_sessions_to_cross - b.est_sessions_to_cross;
-  if (ka === "none") {
-    if (!!a.converging !== !!b.converging) return a.converging ? -1 : 1;
-    return Math.abs(a.gap_pct) - Math.abs(b.gap_pct);
-  }
-  return 0;
-}
-
-function etaChip(d) {
-  const kind = crossKind(d);
-  if (kind === "none") {
-    return d.converging
-      ? '<span class="eta no" title="Las medias convergen, pero el cruce tardaría más de 250 sesiones">&gt; 250 ses</span>'
-      : '<span class="eta no" title="Las medias se separan: sin cruce a la vista">sin cruce</span>';
-  }
-  const days = d.est_sessions_to_cross;
-  const txt = days < 1 ? "&lt;1" : Math.round(days);
-  const bearish = kind === "bearish";
-  const title = `Cruce ${bearish ? "bajista (Death)" : "alcista (Golden)"} estimado en ~${days < 1 ? "menos de 1" : Math.round(days)} sesiones al ritmo actual de convergencia`;
-  return `<span class="eta ${bearish ? "dn" : "up"}${days <= 5 ? " hot" : ""}" title="${title}">${bearish ? "▼" : "▲"} ~${txt} ses</span>`;
-}
-
+// Fila de un ticker: arriba el régimen de hoy (punto), el símbolo, hace cuánto cruzó y el
+// precio; abajo UNA frase con lo que viene y la barra con la probabilidad de ese cruce.
+// Todo el texto se escribe con textContent (el mensaje de error viene del servidor).
 function buildCard(d) {
-    const maLabel = state.maType.toUpperCase();
-    const t = d.ticker;
-    const card = document.createElement("div");
-    card.className = "card"
-      + (state.selected === t ? " selected" : "")
-      + (d.regime === "death" ? " state-death" : "")
-      + (expanded.has(t) ? " expanded" : "");
+  const t = d.ticker;
+  const st = CrossOrder.status(d);
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const card = mk("div", "card" + (state.selected === t ? " selected" : "") + (d.regime === "death" ? " state-death" : "") + (d.error ? " has-error" : ""));
 
-    if (d.error) {
-      card.innerHTML = `<div class="card-row">
-          <span class="ticker">${t}</span>
-          <span class="gap-mini death" style="margin-left:auto;"></span>
-          <button class="retry" data-t="${t}">Reintentar</button>
-          <button class="remove" title="Quitar" data-t="${t}">×</button>
-        </div>`;
-    } else {
-      const isG = d.regime === "golden";
-      const badgeClass = isG ? "golden" : "death";
-      const label = isG ? "GOLDEN" : "DEATH";
-      const crossInfo = d.cross_date
-        ? `${d.cross_date} (hace ${d.sessions_since_cross} sesiones)` : "—";
-      const proximity = Math.max(0, Math.min(100, 100 - (Math.abs(d.gap_pct) / 5) * 100));
-      const estText = d.est_sessions_to_cross != null
-        ? `Al ritmo actual, cruce estimado en <strong>~${Math.round(d.est_sessions_to_cross)} sesiones</strong>`
-        : (d.converging ? "Las medias convergen lentamente" : "Las medias divergen — sin cruce a la vista");
-      card.innerHTML = `
-        <div class="card-row">
-          <button class="chev" title="Ver detalle" data-t="${t}">▶</button>
-          <span class="ticker">${t}</span>
-          <span class="badge ${badgeClass}${d.fresh_cross ? " fresh" : ""}">${label}${d.fresh_cross ? " · ÚLTIMA SESIÓN" : ""}</span>
-          <span class="sess-mini" title="Sesiones desde el último cruce">${d.sessions_since_cross != null ? "hace " + d.sessions_since_cross + " ses" : "—"}</span>
-          <span class="gap-mini ${badgeClass}" title="Brecha entre medias">${etaChip(d)}${d.gap_pct >= 0 ? "+" : ""}${d.gap_pct.toFixed(2)}%</span>
-          <span class="price">${d.price.toFixed(2)}</span>
-          <button class="remove" title="Quitar de la lista" data-t="${t}">×</button>
-        </div>
-        <div class="card-body">
-          <div class="card-detail">
-            <div class="metric"><div class="k">${maLabel} ${state.fastLen}</div><div class="v fast">${d.ma_fast.toFixed(2)}</div></div>
-            <div class="metric"><div class="k">${maLabel} ${state.slowLen}</div><div class="v slow">${d.ma_slow.toFixed(2)}</div></div>
-            <div class="metric"><div class="k">Último cruce</div><div class="v" style="font-size:11px;">${crossInfo}</div></div>
-          </div>
-          <div class="gauge">
-            <div class="gauge-track"><div class="gauge-fill ${badgeClass}" style="width:${proximity}%"></div></div>
-            <div class="gauge-label">Brecha entre medias: <strong>${d.gap_pct.toFixed(2)}%</strong> · ${estText}</div>
-          </div>
-        </div>`;
-    }
+  const top = mk("div", "pc-top");
+  const dot = mk("i", `pc-dot ${d.error ? "" : d.regime}`);
+  if (!d.error) dot.title = d.regime === "golden" ? "Hoy en Golden: media rápida sobre la lenta" : "Hoy en Death: media rápida bajo la lenta";
+  top.append(dot, mk("span", "ticker", t));
+  if (d.error) {
+    const retry = mk("button", "retry", "Reintentar"); retry.type = "button";
+    retry.addEventListener("click", (ev) => { ev.stopPropagation(); refreshAll(); });
+    top.append(retry);
+  } else {
+    const since = d.fresh_cross ? "cruzó en la última sesión" : d.sessions_since_cross != null ? `hace ${d.sessions_since_cross} ses` : "";
+    const sess = mk("span", "sess-mini" + (d.fresh_cross ? " fresh" : ""), since);
+    sess.title = d.cross_date ? `Último cruce: ${d.cross_date}` : "Sin cruces en el historial disponible";
+    top.append(sess, mk("span", "price", d.price.toFixed(2)));
+  }
+  top.append(WatchlistEdit.renderRemoveButton(() => removeTicker(t)));
 
-    card.addEventListener("click", (ev) => {
-      if (ev.target.classList.contains("remove")) return;
-      if (ev.target.classList.contains("retry")) return;
-      if (ev.target.classList.contains("chev")) {
-        if (expanded.has(t)) expanded.delete(t); else expanded.add(t);
-        renderWatchlist();
-        return;
-      }
-      if (!d.error) selectTicker(t);
-    });
-    if (d.error) card.querySelector(".gap-mini").textContent = d.error;
-    const rm = card.querySelector(".remove");
-    if (rm) rm.addEventListener("click", (ev) => { ev.stopPropagation(); removeTicker(t); });
-    const rt = card.querySelector(".retry");
-    if (rt) rt.addEventListener("click", (ev) => { ev.stopPropagation(); refreshAll(); });
-    const gauge = card.querySelector(".gauge");
-    if (gauge) {
-      const picker = WatchlistGroups.renderPicker(state.groups, d.group, (value) => assignTickerGroup(t, value));
-      picker.classList.add("wg-picker-card");
-      gauge.after(picker);
-    }
-    return card;
+  const bottom = mk("div", "pc-bottom");
+  bottom.title = st.title;
+  bottom.append(mk("span", `pc-status ${st.tone}`, st.text));
+  if (!d.error) {
+    const bar = mk("span", `pc-bar ${st.barTone}`), fill = mk("i");
+    fill.style.width = `${st.fill != null ? Math.round(st.fill * 100) : 0}%`;
+    bar.append(fill);
+    bottom.append(bar);
+  }
+  card.append(top, bottom);
+
+  // El selector de grupo solo aparece con "Editar lista" (ver .editing en styles.css).
+  const picker = WatchlistGroups.renderPicker(state.groups, d.group, (value) => assignTickerGroup(t, value));
+  picker.classList.add("wg-picker-card");
+  card.append(picker);
+
+  if (!d.error) {
+    const select = () => selectTicker(t);
+    card.addEventListener("click", select);
+    WatchlistEdit.makeFocusable(card, select);
+  }
+  return card;
 }
 async function assignTickerGroup(ticker, value) {
   if (value === "__new__") {
@@ -362,7 +310,7 @@ async function moveGroupBy(name, direction) {
 async function createGroupPrompt() {
   const name = await WatchlistGroups.promptText("Nombre del nuevo grupo:");
   if (!name) return;
-  try { state.groups = await WatchlistGroups.create(watchlistApi, name); renderWatchlist(); }
+  try { state.groups = await WatchlistGroups.create(watchlistApi, name); setOrder("grupos"); renderWatchlist(); }  // se pasa a "Mis grupos" para que el grupo nuevo se vea
   catch(e) { logAlert(`No se pudo crear el grupo: ${e.message}`); }
 }
 document.getElementById("add-group-btn").addEventListener("click", createGroupPrompt);
@@ -556,15 +504,11 @@ async function enablePush() {
 // ═══════════════════════════════════════════════════════
 //  EVENTOS DE UI
 // ═══════════════════════════════════════════════════════
-function isNear(d) {
-  return !d.error && d.converging && Math.abs(d.gap_pct) <= 1;
-}
-
 function updateSummary() {
   document.getElementById("count-all").textContent = state.tickers.length;
   document.getElementById("count-golden").textContent = state.tickers.filter(d => !d.error && d.regime === "golden").length;
   document.getElementById("count-death").textContent = state.tickers.filter(d => !d.error && d.regime === "death").length;
-  document.getElementById("count-near").textContent = state.tickers.filter(isNear).length;
+  document.getElementById("count-near").textContent = state.tickers.filter(CrossOrder.likely).length;
 }
 
 function crossMaturity(sessions) {
@@ -626,21 +570,21 @@ async function loadAlertHistory() {
     : "Historial activo. Para recibir avisos fuera de la página falta configurar Web Push en el servidor.";
 }
 
-document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => {
-  state.filter = button.dataset.filter;
-  document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === button));
+const ORDERS = ["cruces", "riesgo", "grupos"];
+function setOrder(order) {
+  state.order = ORDERS.includes(order) ? order : "cruces";
+  document.querySelectorAll("[data-order]").forEach(b => {
+    const on = b.dataset.order === state.order;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on);
+  });
+  try { localStorage.setItem("cross-monitor:cross-order", state.order); } catch { /* sin localStorage: solo no se recuerda */ }
+}
+document.querySelectorAll("[data-order]").forEach(button => button.addEventListener("click", () => {
+  setOrder(button.dataset.order);
   renderWatchlist();
 }));
-function setView(view) {
-  state.view = view === "cruce" ? "cruce" : "normal";
-  document.getElementById("view-select").value = state.view;
-  try { localStorage.setItem("cross-monitor:cross-view", state.view); } catch { /* sin localStorage: solo no se recuerda */ }
-}
-document.getElementById("view-select").addEventListener("change", e => {
-  setView(e.target.value);
-  renderWatchlist();
-});
-try { setView(localStorage.getItem("cross-monitor:cross-view")); } catch { setView("normal"); }
+try { setOrder(localStorage.getItem("cross-monitor:cross-order")); } catch { setOrder("cruces"); }
 document.querySelectorAll("[data-range]").forEach(button => button.addEventListener("click", () => {
   state.chartRange = Number(button.dataset.range);
   document.querySelectorAll("[data-range]").forEach(b => b.classList.toggle("active", b === button));

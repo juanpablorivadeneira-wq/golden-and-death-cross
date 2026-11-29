@@ -33,6 +33,8 @@ class TickerMetrics(BaseModel):
     gap_pct: Optional[float] = None         # (fast-slow)/slow*100
     converging: Optional[bool] = None
     est_sessions_to_cross: Optional[float] = None  # null si divergen o >250
+    cross_prob: Optional[float] = None      # 0-1: prob. histórica de cruce en 20 sesiones (solo medias 50/200)
+    cross_price: Optional[float] = None     # cierre que, sostenido, produce el cruce en 20 sesiones
     error: Optional[str] = None
     group: Optional[str] = None             # nombre del grupo (None = sin agrupar)
 
