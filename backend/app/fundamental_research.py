@@ -148,9 +148,20 @@ PE_MIN_POINTS = 250          # ~1 año de sesiones: menos que eso no es un "prom
 PE_MAX_EPS_GROWTH = 0.60     # EPS creciendo >60 %/año: el promedio describe otra empresa
 PE_MAX_EPS_DROP = -0.25      # EPS cayendo >25 %/año: el P/E de hoy está inflado por ganancias deprimidas
 PE_MAX_SESGO = 0.25          # promedio a más de 25 % de la mediana: lo arrastran unos pocos días extremos
+PE_BANDA = 20                # % de distancia al promedio desde la que el P/E está claramente bajo o alto
+
 EPS_TOLERANCIA = 0.03        # diferencia admitida entre las dos fuentes en un mismo ejercicio
 EPS_REDONDEO = 0.011         # ...o un centavo: el EPS se publica con dos decimales
 _EPOCH = datetime(1970, 1, 1).toordinal()
+
+
+def pe_nivel(compare) -> str | None:
+    """«low», «high» o «near» respecto de su propio promedio; None si no hay un promedio
+    comparable. Es la única regla para el color de la fila, el chip y la guía de lectura."""
+    if not compare or compare.get("reliable") is False or compare.get("diff_pct") is None:
+        return None
+    diferencia = compare["diff_pct"]
+    return "low" if diferencia <= -PE_BANDA else "high" if diferencia >= PE_BANDA else "near"
 
 
 def _dia(fecha):

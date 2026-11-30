@@ -149,7 +149,7 @@ def trullas_diagnostic(interval: str = "1d", ticker: str | None = None,
 @router.get("/fundamentals/{ticker}")
 def get_fundamentals(ticker: str, refresh: bool = False) -> dict:
     from concurrent.futures import ThreadPoolExecutor
-    from .. import fundamental_research, fundamentals
+    from .. import fundamental_research, fundamentals, guia_lectura
     ticker = ticker.strip().upper()
     # fundamentals.analyze (yfinance .info/recomendaciones/estados financieros)
     # y market.get_history (10 años de cierres diarios) no dependen entre sí -- en
@@ -174,5 +174,18 @@ def get_fundamentals(ticker: str, refresh: bool = False) -> dict:
         for block in result.get("blocks", []):
             for metric in block["metrics"]:
                 if metric["key"] == "trailingPE":
+                    # El color de la fila dice lo mismo que el chip: verde o rojo solo si está
+                    # claramente bajo o sobre su promedio comparable; si no, sin color.
+                    nivel = fundamental_research.pe_nivel(compare)
+                    if compare is not None:
+                        compare["level"] = nivel
                     metric["compare"] = compare
+                    metric["status"] = {"low": "green", "high": "red"}.get(nivel, "none")
+        # Las seis preguntas de lectura usan la ficha completa, comparación del P/E incluida.
+        # Si algo raro en los datos la rompe, la ficha se entrega igual, sin guía.
+        try:
+            result["guide"] = guia_lectura.construir(result)
+        except Exception:  # noqa: BLE001
+            logger.exception("%s: no se pudo armar la guía de lectura", ticker)
+            result["guide"] = None
     return result

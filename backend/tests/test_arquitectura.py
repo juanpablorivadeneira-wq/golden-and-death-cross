@@ -9,7 +9,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 CON_SQL = {"db", "migraciones", "respaldo", "cache"}
 # Cálculo puro: reciben datos y devuelven números. No leen la base ni salen a Internet,
 # así se pueden probar con datos fijos y un fallo de Yahoo no los alcanza.
-CALCULO_PURO = {"engine", "technical", "radar200", "fundamental_research", "models"}
+CALCULO_PURO = {"engine", "technical", "radar200", "fundamental_research", "guia_lectura", "models"}
 PROHIBIDO_EN_CALCULO = {"db", "market", "push", "scheduler", "routers", "respaldo", "migraciones",
                         "sqlite3", "httpx", "requests", "yfinance", "fastapi", "urllib.request"}
 

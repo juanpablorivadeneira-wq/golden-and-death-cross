@@ -260,6 +260,8 @@ function buildCard(d) {
     fill.style.width = `${st.fill != null ? Math.round(st.fill * 100) : 0}%`;
     bar.append(fill);
     bottom.append(bar);
+    const chg = dayChange(d.change_pct);
+    if (chg) bottom.append(chg);
   }
   card.append(top, bottom);
 
@@ -269,7 +271,7 @@ function buildCard(d) {
   card.append(picker);
 
   if (!d.error) {
-    const select = () => selectTicker(t);
+    const select = () => { MobileDetail.open(); selectTicker(t); };   // en el teléfono abre el gráfico
     card.addEventListener("click", select);
     WatchlistEdit.makeFocusable(card, select);
   }
@@ -370,6 +372,13 @@ function initChart() {
     timeScale: { borderColor: "#262B36", timeVisible: false },
     autoSize: true,
   });
+  // En el teléfono el gráfico nace oculto (ancho 0): al mostrarse hay que encuadrarlo de nuevo.
+  let ancho = container.clientWidth;
+  new ResizeObserver(() => {
+    const antes = ancho; ancho = container.clientWidth;
+    const data = ohlcCache[state.selected];
+    if (!antes && ancho && data) requestAnimationFrame(() => applyChartRange(data.bars.length));
+  }).observe(container);
 }
 
 function clearSeries() {
@@ -381,7 +390,7 @@ function clearSeries() {
 const ohlcCache = {};  // ticker -> respuesta de /quotes/{t}/ohlc
 
 async function renderChart(t) {
-  if (!state.chart) return;
+  if (!state.chart || !MobileDetail.visible()) return;   // en el teléfono, con la lista a la vista, no se pide
   let data = ohlcCache[t];
   if (!data) {
     try {
@@ -652,4 +661,7 @@ async function main() {
   showAuth();
 }
 
+MobileDetail.init(document.querySelector(".chart-panel"),
+  () => { if (state.selected) renderChart(state.selected); },
+  () => refreshAll({ force: true }));
 main();

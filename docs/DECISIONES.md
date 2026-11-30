@@ -160,6 +160,65 @@ Lo demás de la ficha (histórico anual, métricas avanzadas, analistas) sigue s
 Yahoo. La SEC pide que el programa se identifique: va un nombre genérico, sin datos
 personales (`SEC_USER_AGENT`). Se apaga con `SEC_EDGAR=false`.
 
+## D14 · Analistas con anillo y gráfico de precio objetivo (2026-11-29, ajusta D11)
+A pedido, los analistas dejan de ser dos líneas de texto: un anillo con cuántos compran,
+mantienen y venden, y un gráfico con el último año de precio seguido de los objetivos alto,
+medio y bajo a 12 meses. Siguen siendo **datos publicados por terceros (Yahoo), sin nota**: la
+app solo calcula el porcentaje entre cada objetivo y el precio de hoy, y la ficha lo dice. No
+se calcula un precio objetivo propio: haría falta suponer crecimiento y tasa de descuento a
+mano, que es lo que se quitó en D11.
+
+## D15 · Guía de lectura: seis preguntas en orden, sin nota (2026-11-29)
+La ficha lleva una guía (`guia_lectura.py`, cálculo puro con pruebas) que ordena sus datos en
+seis preguntas: ¿gana dinero de verdad?, ¿aguanta un mal año?, ¿crece y puede seguir así?,
+¿cuánto pagas por eso?, ¿qué está suponiendo el mercado? y ¿qué tan de acuerdo están los
+analistas? Cada una se responde con una frase hecha con los datos de la empresa.
+- **No es una nota ni un veredicto** (sigue D11): no suma puntos ni dice si comprar. Marca
+  «Punto clave» en la pregunta más llamativa y «Para mirar» en las demás que tienen algo.
+- **El P/E se dice bajo o alto contra su propio promedio** cuando ese promedio es comparable;
+  si no, contra rangos generales (menos de 18, más de 35).
+- **Reglas fijas y a la vista** en el módulo: caja libre bajo el 60 % de la utilidad, deuda
+  sobre 100 % y 200 %, ventas bajo −2 %, sobre 15 % y sobre 40 %, objetivos de analistas
+  separados 1,6 y 2,5 veces. Bancos, eléctricas e inmobiliarias tienen su propia lectura de
+  caja y deuda. Los ETF no tienen guía.
+- Límite conocido: el crecimiento es el del último trimestre contra el mismo de un año antes
+  (lo que da Yahoo), así que un trimestre raro mueve la lectura; la frase lo advierte.
+
+## D16 · El color del P/E sale de su propio promedio (2026-11-29, ajusta D9)
+La fila del P/E ya no usa umbrales fijos (verde hasta 15, rojo desde 30): contradecía al chip
+del promedio (NVDA en amarillo con −69 %). Una sola regla, `fundamental_research.pe_nivel`,
+para la fila, el chip y la guía: verde si está 20 % o más por debajo de su promedio
+comparable, rojo si está 20 % o más por encima, y sin color si está cerca, si el promedio
+lleva asterisco o si no hay promedio. El chip pasa de ±10 % a ±20 %. Verde sigue queriendo
+decir «más barato que en ese período», no «barato».
+
+## D17 · Los colores de la ficha no contradicen a la revisión ni a la guía (2026-11-29)
+Revisados con las 20 acciones. El color de cada fila avisa de la salud del negocio; lo que
+se cambió:
+- **P/S y PEG sin color.** El P/S salía rojo en las empresas más rentables (NVDA, MSFT, AAPL,
+  AVGO) y verde en las más débiles (HIMS, VALE): un P/S alto es un margen alto. El PEG daba
+  verde a casi todas porque premia cualquier crecimiento, dure o no.
+- **Caja libre negativa por inversión: amarillo**, no rojo (AMZN, ORCL), como dice la revisión
+  básica. En financieras la caja no lleva color (NU, SOFI).
+- **Márgenes y ROE: rojo solo si pierde dinero.** Un margen bajo pero positivo es amarillo
+  (MELI, TSLA, VALE salían en rojo junto a «Gana dinero ✓»).
+- **Crecimiento: rojo solo con caída real** (ventas bajo −2 %, utilidades bajo −10 %), igual
+  que la guía. TSLA con −0,2 % de ventas ya no es rojo.
+- **Liquidez (current ratio): rojo desde 0,8**, no desde 1 (AMZN con 0,99 salía en rojo); en
+  eléctricas, inmobiliarias y financieras, amarillo.
+- **Payout 0 % sin color**: no reparte dividendos, no hay nada que calificar.
+
+## D18 · En el teléfono: lista o detalle, y menú fijo abajo (2026-11-29)
+Punto (3) de D10. Solo en pantallas de hasta 760 px; en la computadora no cambia nada.
+- **Lista o detalle, nunca los dos** (`MobileDetail` en `groups.js`), en Cross Monitor, Radar
+  y Análisis Fundamental: tocar un activo abre su gráfico o su ficha a pantalla completa, y
+  «‹ Lista» o el botón atrás del teléfono vuelven a la lista. El detalle no se pide a Yahoo
+  mientras la lista está a la vista. Trullás queda como estaba.
+- **Las pestañas son un menú fijo abajo**, con icono y nombre corto, en las cuatro páginas.
+- **La lista muestra el cambio del día** (`change_pct`: último cierre contra el anterior).
+- Probado en pantalla de teléfono simulada; falta verlo en un teléfono real, que será posible
+  con el despliegue en el Synology.
+
 ## Pendiente de decidir
 - Tema claro opcional (hay propuesta de paleta; va al final).
 - Análisis fundamental con Piotroski / Altman / DuPont (plan escrito, sin implementar; ver D11).

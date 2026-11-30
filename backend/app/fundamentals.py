@@ -188,35 +188,50 @@ def _fmt(value, kind: str) -> str | None:
     return str(value)
 
 
-# (campo -> (umbral_bueno, umbral_malo, invertido)) para el punto de color por
-# métrica en la UI. invertido=True significa "menor es mejor" (P/E, deuda...).
-# Campos sin regla (P/B, dividend yield, market cap, beta) quedan "none": son
-# informativos, no tienen un "mejor/peor" universal.
+# (campo -> (umbral_bueno, umbral_malo, invertido)) para el color de cada fila en la UI.
+# invertido=True significa "menor es mejor" (deuda, payout). El color avisa de la salud del
+# negocio; nunca contradice a la Revisión básica ni a la guía de lectura (D17):
+# - La valoración (P/E, P/S, PEG, P/B) no tiene umbral fijo: un P/S alto es un margen alto, y
+#   el PEG premia cualquier crecimiento por pasajero que sea. El P/E se colorea contra su
+#   propio promedio (routers/quotes.py, D16).
+# - Rojo en márgenes y ROE solo si la empresa pierde dinero; un margen bajo es amarillo.
+# - Rojo en crecimiento solo con caída real: ventas bajo −2 %, utilidades bajo −10 %.
 _METRIC_STATUS_RULES = {
-    "trailingPE": (15, 30, True),
-    "priceToSalesTrailing12Months": (2, 10, True),
-    "trailingPegRatio": (1, 2, True),
     "debtToEquity": (50, 200, True),
-    "currentRatio": (1.5, 1, False),
-    "profitMargins": (0.20, 0.05, False),
-    "operatingMargins": (0.20, 0.05, False),
+    "currentRatio": (1.5, 0.8, False),
+    "profitMargins": (0.20, 0, False),
+    "operatingMargins": (0.20, 0, False),
     "returnOnEquity": (0.15, 0, False),
-    "revenueGrowth": (0.05, 0, False),
-    "earningsGrowth": (0.05, 0, False),
+    "revenueGrowth": (0.05, -0.02, False),
+    "earningsGrowth": (0.05, -0.10, False),
     "freeCashflow": (0, 0, False),
     "operatingCashflow": (0, 0, False),
     "payoutRatio": (0.6, 0.8, True),
 }
+_CASH_FIELDS = {"freeCashflow", "operatingCashflow"}
 
 
-def _metric_status(field: str, value, sector: str | None = None) -> str:
+def _metric_status(field: str, value, sector: str | None = None, info: dict | None = None) -> str:
     if value is None or field not in _METRIC_STATUS_RULES:
         return "none"
     good, bad, invert = _METRIC_STATUS_RULES[field]
-    # Deuda alta es normal del negocio en estos sectores (ver _DEBT_NORMAL_SECTORS):
-    # el punto de color no debe marcarla como alerta aunque supere el umbral genérico.
+    # Deuda alta y poca liquidez de corto plazo son normales del negocio en estos sectores
+    # (ver _DEBT_NORMAL_SECTORS): se marcan en amarillo, no como alerta.
     if field == "debtToEquity" and sector in _DEBT_NORMAL_SECTORS:
         return "green" if value <= good else "yellow"
+    if field == "currentRatio" and sector in _DEBT_NORMAL_SECTORS:
+        return "green" if value >= good else "yellow"
+    if field in _CASH_FIELDS:
+        # Igual que la Revisión básica: en financieras la caja no se lee así, y una caja
+        # libre negativa con el negocio generando caja es inversión, no quema.
+        if sector == "Financial Services":
+            return "none"
+        if value >= 0:
+            return "green"
+        operativo = (info or {}).get("operatingCashflow")
+        return "yellow" if field == "freeCashflow" and operativo is not None and operativo > 0 else "red"
+    if field == "payoutRatio" and value <= 0:
+        return "none"        # no reparte dividendos: no hay nada que calificar
     if invert:
         if value <= good:
             return "green"
@@ -247,7 +262,7 @@ def _build_blocks(info: dict) -> list[dict]:
                 "value": raw,
                 "display": "No interpretable" if field in info.get("_invalid_metrics", set()) else (display or "Sin dato"),
                 "explanation": explanation + (" " + info["_yield_note"] if field == "dividendYield" and "_yield_note" in info else "") + (" El ratio negativo no permite aplicar los umbrales habituales y se excluye del puntaje." if field in info.get("_invalid_metrics", set()) else "") + (" Serie: trimestres individuales; no equivale al valor TTM. En ROE se usa patrimonio al cierre, no promedio." if field in TREND_FIELDS else "") + (" Período: " + info["_fcf_note"] + "." if field == "freeCashflow" and info.get("_fcf_note") else "") + (" Moneda de los estados: " + str(info.get("financialCurrency") or "no informada") + "." if kind == "money" and field != "marketCap" else ""),
-                "status": _metric_status(field, raw, sector),
+                "status": _metric_status(field, raw, sector, info),
                 "trend": info.get("_trends", {}).get(field) if field in TREND_FIELDS else None,
             })
         blocks.append({"key": key, "title": title, "metrics": metrics})

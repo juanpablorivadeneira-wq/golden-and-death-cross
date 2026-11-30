@@ -179,3 +179,77 @@ const WatchlistEdit = {
     });
   },
 };
+
+// Cambio del día («+1.25%» en verde o rojo) para las filas de la lista. Solo se muestra en
+// el teléfono (`.day-chg` en styles.css); devuelve null si el servidor no lo tiene.
+function dayChange(pct) {
+  if (pct == null || !Number.isFinite(pct)) return null;
+  const el = document.createElement("span");
+  el.className = `day-chg ${pct > 0 ? "up" : pct < 0 ? "down" : ""}`;
+  el.textContent = `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`;
+  el.title = "Cambio del último cierre contra el anterior";
+  return el;
+}
+
+// En el teléfono se ve la lista o el detalle, nunca los dos (como en TradingView): tocar un
+// activo abre su gráfico o su ficha a pantalla completa, y «‹ Lista» o el botón atrás del
+// teléfono vuelven a la lista. En pantallas anchas no hace nada. El estilo está en
+// styles.css (`body.m-detail`) y solo actúa en las páginas que llaman a `init`.
+const MOBILE_DETAIL_KEY = "cross-monitor:mobile-detail";
+const MobileDetail = {
+  phone: window.matchMedia("(max-width:760px)"),
+  panel: null, onShow: null, listScroll: 0,
+  isPhone() { return this.phone.matches; },
+  isOpen() { return document.body.classList.contains("m-detail"); },
+  // ¿Está a la vista el panel de detalle? Si no lo está, no hace falta pedir sus datos.
+  visible() { return !this.panel || !this.isPhone() || this.isOpen(); },
+
+  // `panel`: el gráfico o la ficha. `onShow`: dibujarlo cuando vuelve a quedar a la vista.
+  // `onRefresh`: lo que hace «Actualizar» (el botón de la página queda oculto en el detalle).
+  init(panel, onShow, onRefresh) {
+    this.panel = panel; this.onShow = onShow;
+    const boton = (clase, texto, accion) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = clase; b.textContent = texto;
+      b.addEventListener("click", accion); return b;
+    };
+    const bar = document.createElement("div"); bar.className = "m-bar";
+    bar.append(boton("m-back", "‹ Lista", () => this.close()), boton("m-refresh quiet", "↻ Actualizar", () => onRefresh()));
+    document.querySelector("main").before(bar);
+    window.addEventListener("popstate", () => this._set(!!(history.state && history.state.mobileDetail), true));
+    this.phone.addEventListener("change", () => { if (this.isOpen()) this._measure(); if (this.visible()) this.onShow(); });
+    // Al recargar, o al llegar desde otra pestaña con un activo abierto, se sigue en el detalle.
+    let recordado = false;
+    try { recordado = sessionStorage.getItem(MOBILE_DETAIL_KEY) === "1"; } catch { /* sin sessionStorage */ }
+    if (this.isPhone() && ((history.state && history.state.mobileDetail) || recordado)) this._set(true, false);
+  },
+  // La llama la lista al tocar un activo, antes de dibujarlo.
+  open() {
+    if (!this.panel || !this.isPhone() || this.isOpen()) return;
+    this.listScroll = window.scrollY;
+    history.pushState({ mobileDetail: true }, "");
+    this._set(true, false);
+  },
+  close() {
+    if (!this.isOpen()) return;
+    if (history.state && history.state.mobileDetail) history.back();   // el resto lo hace `popstate`
+    else this._set(false, false);
+  },
+  _set(open, avisar) {
+    if (open === this.isOpen()) return;
+    document.body.classList.toggle("m-detail", open);
+    try { if (open) sessionStorage.setItem(MOBILE_DETAIL_KEY, "1"); else sessionStorage.removeItem(MOBILE_DETAIL_KEY); } catch { /* sin sessionStorage */ }
+    if (open) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      this._measure();
+      if (avisar && this.isPhone()) this.onShow();
+    } else {
+      const y = this.listScroll;
+      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
+    }
+  },
+  // Alto ya ocupado encima del panel, para que el gráfico llene justo el resto de la pantalla
+  // (el menú fijo de abajo lo descuenta styles.css con `--nav-h`).
+  _measure() {
+    document.documentElement.style.setProperty("--m-used", `${Math.round(this.panel.getBoundingClientRect().top + window.scrollY) + 10}px`);
+  },
+};

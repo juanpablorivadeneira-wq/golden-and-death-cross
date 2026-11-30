@@ -180,3 +180,9 @@ def test_probabilidad_solo_con_medias_50_200():
     assert analyze("X", bars, "ema", 20, 100).cross_prob is None
     assert 0 <= analyze("X", bars, "ema", 50, 200).cross_prob <= 1
     assert 0 <= analyze("X", bars, "sma", 50, 200).cross_prob <= 1
+
+
+def test_cambio_del_dia():
+    closes = trend_series(120, 50, 200)[:-1] + [210.0]
+    m = analyze("TEST", make_bars(closes), "ema", FAST, SLOW)
+    assert m.change_pct == pytest.approx((210.0 / closes[-2] - 1) * 100)

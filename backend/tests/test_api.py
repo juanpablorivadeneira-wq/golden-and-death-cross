@@ -235,6 +235,22 @@ def test_fundamentals_endpoint_adds_pe_average_to_the_pe_row(client):
     assert "compare" not in metrics[1]
 
 
+def test_el_color_del_pe_sale_de_su_promedio_y_sin_promedio_comparable_no_hay_color(client):
+    from app import fundamental_research, fundamentals
+
+    def color(compare):
+        ficha = {"ticker": "AAPL", "error": None, "is_fund": False, "pe_inputs": {},
+                 "blocks": [{"metrics": [{"key": "trailingPE", "value": 16.0, "status": "yellow"}]}]}
+        with patch.object(fundamentals, "analyze", return_value=ficha),              patch.object(market, "get_history", return_value=fake_bars()),              patch.object(fundamental_research, "pe_vs_average", return_value=compare):
+            return client.get("/api/fundamentals/AAPL", headers=HEADERS).json()["blocks"][0]["metrics"][0]["status"]
+
+    assert color({"average": 30.0, "diff_pct": -47.0, "years": 10, "reliable": True}) == "green"
+    assert color({"average": 20.0, "diff_pct": 50.0, "years": 10, "reliable": True}) == "red"
+    assert color({"average": 17.0, "diff_pct": -6.0, "years": 10, "reliable": True}) == "none"     # cerca del promedio
+    assert color({"average": 51.9, "diff_pct": -69.0, "years": 10, "reliable": False}) == "none"   # caso NVDA: asterisco
+    assert color(None) == "none"
+
+
 def test_un_fallo_del_pe_promedio_no_tumba_la_ficha(client):
     from app import fundamental_research, fundamentals
     ficha = {"error": None, "pe_inputs": {},

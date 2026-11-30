@@ -23,6 +23,7 @@ class TickerMetrics(BaseModel):
     ticker: str
     bar_date: Optional[str] = None
     price: Optional[float] = None
+    change_pct: Optional[float] = None      # variación del último cierre contra el anterior, en %
     ma_fast: Optional[float] = None
     ma_slow: Optional[float] = None
     regime: Optional[str] = None            # "golden" | "death"

@@ -132,7 +132,7 @@ function buildDistanceItem(d) {
     fill.style.width = `${mag}%`;
     track.append(nearBand, tick, fill);
     item.append(track);
-    const select = () => { radar.selected = d.ticker; SelectedTicker.set(d.ticker); render(); draw(); };
+    const select = () => { MobileDetail.open(); radar.selected = d.ticker; SelectedTicker.set(d.ticker); render(); draw(); };   // en el teléfono abre el gráfico
     item.addEventListener("click", select);
     WatchlistEdit.makeFocusable(item, select);
   }
@@ -221,6 +221,7 @@ async function draw() {
     l.textContent=label;v.textContent=value;div.append(l,v);metrics.append(div);
     if (label === maLabel && d.ma_trend) { v.className = trendClass(d.ma_trend); v.title = trendTooltip(d.ma_trend); }
   }
+  if (!MobileDetail.visible()) return;   // en el teléfono, con la lista a la vista, no se pide
   $("chart-caption").textContent = "Cargando gráfico…";
   let detail;
   try { detail = await loadDetail(d.ticker); }
@@ -295,7 +296,11 @@ function installDistanceCursor() {
 async function main(){
   if(typeof LightweightCharts!=="undefined") {radar.chart=LightweightCharts.createChart($("own-chart"),{autoSize:true,layout:{background:{color:"transparent"},textColor:"#8e9dac"},grid:{vertLines:{color:"#192330"},horzLines:{color:"#192330"}},timeScale:{timeVisible:false}});radar.candles=radar.chart.addCandlestickSeries({upColor:"#69b6a1",downColor:"#ee8791",borderVisible:false,wickUpColor:"#69b6a1",wickDownColor:"#ee8791"});radar.average=radar.chart.addLineSeries({color:"#e7c46a",lineWidth:2,priceLineVisible:false});}
   if (radar.chart) installDistanceCursor();
+  // En el teléfono el gráfico nace oculto (ancho 0): al mostrarse hay que encuadrarlo de nuevo.
+  let ancho = $("own-chart").clientWidth;
+  new ResizeObserver(() => { const antes = ancho; ancho = $("own-chart").clientWidth; if (!antes && ancho) requestAnimationFrame(setRange); }).observe($("own-chart"));
   radar.token=await savedToken().catch(()=>"");await load();
   if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
+MobileDetail.init(document.querySelector(".chart-panel"), draw, () => load(true));
 main();

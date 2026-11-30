@@ -54,7 +54,7 @@ def test_analyze_normal_equity():
     assert result["sector"] == "Technology"
     pe = next(m for b in result["blocks"] if b["key"] == "valuation" for m in b["metrics"] if m["key"] == "trailingPE")
     assert pe["display"] == "25.00"
-    assert pe["status"] == "yellow"  # entre 15 (verde) y 30 (rojo)
+    assert pe["status"] == "none"    # sin umbral fijo: el color lo pone la comparación con su promedio
     debt = next(m for b in result["blocks"] if b["key"] == "debt" for m in b["metrics"] if m["key"] == "debtToEquity")
     assert debt["status"] == "green"  # <50
     pb = next(m for b in result["blocks"] if b["key"] == "valuation" for m in b["metrics"] if m["key"] == "priceToBook")
@@ -515,3 +515,45 @@ def test_money_currency_and_debt_percentage_are_explicit():
     assert metrics["marketCap"]["display"].endswith("GBP")
     assert metrics["debtToEquity"]["display"] == "40.0%"
     assert all(m["explanation"] for m in metrics.values())
+
+
+def color(result, clave):
+    return next(m["status"] for b in result["blocks"] for m in b["metrics"] if m["key"] == clave)
+
+
+def test_la_valoracion_no_lleva_color_por_umbral_fijo():
+    # Un P/S alto es un margen alto (NVDA: 10 de P/S con 62 % de margen) y el PEG premia
+    # cualquier crecimiento: ninguno de los dos dice por sí solo si la acción está cara.
+    result = revisar(ticker="VAL1", priceToSalesTrailing12Months=16.0, trailingPegRatio=0.15)
+    assert color(result, "priceToSalesTrailing12Months") == "none"
+    assert color(result, "trailingPegRatio") == "none"
+    assert color(result, "trailingPE") == "none"
+
+
+def test_el_color_no_contradice_a_la_revision_basica():
+    # Caja libre negativa con el negocio generando caja es inversión (amarillo), no quema.
+    invierte = revisar(ticker="COL1", freeCashflow=-46e9, operatingCashflow=168e9)
+    assert estado(invierte, "cash")["state"] == "note" and color(invierte, "freeCashflow") == "yellow"
+    quema = revisar(ticker="COL2", freeCashflow=-2e9, operatingCashflow=-5e8)
+    assert color(quema, "freeCashflow") == "red" and color(quema, "operatingCashflow") == "red"
+    # En financieras la caja «no aplica»: tampoco se colorea.
+    banco = revisar(ticker="COL3", sector="Financial Services", freeCashflow=-10e9, operatingCashflow=-10e9)
+    assert color(banco, "freeCashflow") == "none" and color(banco, "operatingCashflow") == "none"
+    # Un margen bajo pero positivo «gana dinero»: amarillo. Rojo solo si pierde.
+    assert color(revisar(ticker="COL4", profitMargins=0.03), "profitMargins") == "yellow"
+    assert color(revisar(ticker="COL5", profitMargins=-0.07), "profitMargins") == "red"
+
+
+def test_rojo_en_crecimiento_solo_con_caida_real_y_payout_cero_sin_color():
+    plano = revisar(ticker="COL6", revenueGrowth=-0.002, earningsGrowth=-0.03)
+    assert color(plano, "revenueGrowth") == "yellow" and color(plano, "earningsGrowth") == "yellow"
+    cae = revisar(ticker="COL7", revenueGrowth=-0.043, earningsGrowth=-0.44)
+    assert color(cae, "revenueGrowth") == "red" and color(cae, "earningsGrowth") == "red"
+    assert color(revisar(ticker="COL8", payoutRatio=0.0), "payoutRatio") == "none"
+    assert color(revisar(ticker="COL9", payoutRatio=0.9), "payoutRatio") == "red"
+
+
+def test_liquidez_baja_es_amarilla_donde_es_normal_del_negocio():
+    assert color(revisar(ticker="COL10", currentRatio=0.99), "currentRatio") == "yellow"      # caso AMZN
+    assert color(revisar(ticker="COL11", currentRatio=0.6), "currentRatio") == "red"
+    assert color(revisar(ticker="COL12", sector="Utilities", currentRatio=0.53), "currentRatio") == "yellow"
