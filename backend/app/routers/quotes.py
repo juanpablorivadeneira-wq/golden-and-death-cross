@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from .. import db, engine, market
 from ..auth import require_token
-from ..models import OhlcResponse, SettingsPayload
+from ..models import ImportarAlertas, OhlcResponse, SettingsPayload
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,13 @@ def alerts():
     from .. import push, scheduler
     return {"items": db.get_alerts(), "last_scan": scheduler.last_scan(),
             "push_configured": push.push_configured(), "subscriptions": len(db.get_subscriptions())}
+
+
+@router.post("/alerts/import")
+def importar_alertas(payload: ImportarAlertas) -> dict:
+    """Trae el historial de alertas de otra instalación (el cuerpo es el `items` de su
+    GET /api/alerts). Las que ya existen se saltan; no envía notificaciones."""
+    return {"imported": db.import_alerts(payload.items), "total": len(db.get_alerts())}
 
 
 @router.post("/scan")

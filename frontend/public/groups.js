@@ -180,6 +180,31 @@ const WatchlistEdit = {
   },
 };
 
+// Fechas a la vista: «2026-11-18» se muestra «18-Nov-26», y `haceCuanto` dice hace cuánto
+// fue en días de calendario («hoy», «ayer», «hace 12 días», «hace 5 meses», «hace 3 años»).
+// La fecha se lee como día local, sin pasar por UTC, para que no se corra un día.
+const MESES_CORTOS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+function _diaLocal(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+function fechaCorta(iso) {
+  const d = _diaLocal(iso);
+  return d ? `${String(d.getDate()).padStart(2, "0")}-${MESES_CORTOS[d.getMonth()]}-${String(d.getFullYear()).slice(-2)}` : (iso || "—");
+}
+function haceCuanto(iso, hoy = new Date()) {
+  const d = _diaLocal(iso);
+  if (!d) return "";
+  const dias = Math.round((new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()) - d) / 86400000);
+  if (dias < 0) return "";
+  if (dias === 0) return "hoy";
+  if (dias === 1) return "ayer";
+  if (dias < 60) return `hace ${dias} días`;
+  const meses = (hoy.getFullYear() - d.getFullYear()) * 12 + hoy.getMonth() - d.getMonth() - (hoy.getDate() < d.getDate() ? 1 : 0);
+  if (meses < 24) return `hace ${meses} ${meses === 1 ? "mes" : "meses"}`;
+  return `hace ${Math.floor(meses / 12)} años`;
+}
+
 // Cambio del día («+1.25%» en verde o rojo) para las filas de la lista. Solo se muestra en
 // el teléfono (`.day-chg` en styles.css); devuelve null si el servidor no lo tiene.
 function dayChange(pct) {

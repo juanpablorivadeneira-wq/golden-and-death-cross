@@ -4,7 +4,7 @@
 // - notificaciones push del servidor
 "use strict";
 
-const CACHE = "cross-monitor-v20";
+const CACHE = "cross-monitor-v24";
 const STATIC_ASSETS = [
   "/",
   "/index.html",

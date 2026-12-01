@@ -1,16 +1,20 @@
-# Producción en Synology (Portainer): pegar este stack y definir las
-# variables de entorno en la sección "Environment variables" de Portainer.
-# Reemplazar OWNER por el usuario u organización de GitHub.
+# Producción en el Synology (Container Manager → Proyecto, o Portainer → Stack).
+# Las imágenes las construye GitHub Actions en cada push a main y son públicas.
+# Las claves van en un archivo `.env` junto a este (ver .env.example): AUTH_TOKEN es
+# obligatorio; las VAPID solo hacen falta para las notificaciones.
 services:
   backend:
-    image: ghcr.io/OWNER/cross-monitor-backend:latest
+    image: ghcr.io/juanpablorivadeneira-wq/cross-monitor-backend:latest
     restart: unless-stopped
     environment:
-      AUTH_TOKEN: ${AUTH_TOKEN}
-      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
-      VAPID_CLAIM_EMAIL: ${VAPID_CLAIM_EMAIL}
+      AUTH_TOKEN: ${AUTH_TOKEN:?Falta AUTH_TOKEN en el archivo .env}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_CLAIM_EMAIL: ${VAPID_CLAIM_EMAIL:-admin@example.com}
       TWELVE_DATA_KEY: ${TWELVE_DATA_KEY:-}
+      SEC_EDGAR: ${SEC_EDGAR:-true}
+      SEC_USER_AGENT: ${SEC_USER_AGENT:-CrossMonitor/1.0 (uso personal)}
+      BACKUP_KEEP: ${BACKUP_KEEP:-2}
       SCAN_DAILY: ${SCAN_DAILY:-true}
       SCAN_INTERVAL_MIN: ${SCAN_INTERVAL_MIN:-0}
       SCAN_MARKET_HOURS_ONLY: ${SCAN_MARKET_HOURS_ONLY:-false}
@@ -26,12 +30,12 @@ services:
       retries: 3
 
   frontend:
-    image: ghcr.io/OWNER/cross-monitor-frontend:latest
+    image: ghcr.io/juanpablorivadeneira-wq/cross-monitor-frontend:latest
     restart: unless-stopped
-    # Único puerto expuesto: el Cloudflare Tunnel apunta aquí
-    # (http://IP-DEL-NAS:8081 como servicio del túnel)
+    # Único puerto expuesto: se abre en http://IP-DEL-NAS:8081 (y ahí apuntaría un túnel
+    # o proxy inverso para entrar desde fuera de casa). PUERTO lo cambia si 8081 está ocupado.
     ports:
-      - "8081:80"
+      - "${PUERTO:-8081}:80"
     depends_on:
       - backend
     networks:

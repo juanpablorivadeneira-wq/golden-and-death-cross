@@ -138,3 +138,37 @@ def test_pe_alto_contra_los_rangos_pero_bajo_contra_su_promedio_se_dice_como_es(
 def test_un_comparativo_incompleto_no_rompe_la_guia():
     guia = guia_lectura.construir(ficha(comparacion={"average": 30.0, "diff_pct": None, "years": 5, "reliable": True}))
     assert len(guia["items"]) == 6
+
+
+# ── ETF y fondos ─────────────────────────────────────────────────────────────
+
+def fondo(**cambios):
+    base = {"top_holdings": [{"symbol": s, "weight": 0.03} for s in ("AAPL", "NVDA", "MSFT")], "top_weight": 0.25,
+            "sectors": [{"name": "Tecnología", "weight": 0.30}, {"name": "Salud", "weight": 0.15}],
+            "expense_ratio": 0.0009, "pe": 22.0}
+    base.update(cambios)
+    return base
+
+
+def test_un_etf_tiene_cuatro_preguntas_propias_y_su_cierre():
+    guia = guia_lectura.construir({"error": None, "is_fund": True, "blocks": [], "fund": fondo()})
+    assert [i["key"] for i in guia["items"]] == ["contenido", "sectores", "costo", "precio"]
+    assert guia["focus"] is None and "canasta" in guia["closing"]
+    assert "0.09% al año" in guia["items"][2]["reading"] and "Es baja" in guia["items"][2]["reading"]
+
+
+def test_etf_concentrado_en_pocas_empresas_o_en_un_sector_se_marca():
+    # Caso QQQ: 46,5 % en diez empresas y 58 % en tecnología.
+    guia = guia_lectura.construir_fondo(fondo(top_weight=0.465, sectors=[{"name": "Tecnología", "weight": 0.58}]))
+    assert niveles(guia) == {"contenido": MIRAR, "sectores": MIRAR, "costo": NORMAL, "precio": NORMAL}
+    assert guia["focus"] == "contenido"
+    assert "AAPL, NVDA, MSFT" in guia["items"][0]["reading"]
+    # Caso IWM: muy repartido.
+    repartido = guia_lectura.construir_fondo(fondo(top_weight=0.035))
+    assert "muy repartido" in repartido["items"][0]["reading"] and repartido["focus"] is None
+
+
+def test_etf_caro_de_mantener_se_marca_y_sin_datos_no_rompe():
+    assert niveles(guia_lectura.construir_fondo(fondo(expense_ratio=0.0095)))["costo"] == MIRAR
+    vacio = guia_lectura.construir_fondo({"top_holdings": [], "sectors": [], "expense_ratio": None, "pe": None})
+    assert len(vacio["items"]) == 4 and vacio["focus"] is None

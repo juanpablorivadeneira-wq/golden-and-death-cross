@@ -228,7 +228,7 @@ async function draw() {
   catch(e) { if (radar.selected === d.ticker) $("chart-caption").textContent = `No se pudo cargar el gráfico de ${d.ticker}: ${e.message}`; return; }
   if (radar.selected !== d.ticker) return; // el usuario cambió de selección mientras cargaba
   if(radar.chart){radar.candles.setData(detail.bars.map(b=>({time:b.t,open:b.o,high:b.h,low:b.l,close:b.c})));radar.average.applyOptions({title:maLabel});radar.average.setData(detail.bars.flatMap((b,i)=>detail.series[i]===null?[]:[{time:b.t,value:detail.series[i]}]));setRange();}
-  $("chart-caption").textContent=`Última barra: ${d.bar_date} · ${near(d)?"Dentro":"Fuera"} del umbral ±${threshold()}%. La sesión en curso puede variar.`;
+  $("chart-caption").textContent=`Última barra: ${fechaCorta(d.bar_date)} · ${near(d)?"Dentro":"Fuera"} del umbral ±${threshold()}%. La sesión en curso puede variar.`;
 }
 async function addTicker() {
   const input = $("radar-ticker-input");

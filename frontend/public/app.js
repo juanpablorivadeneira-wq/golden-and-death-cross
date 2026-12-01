@@ -247,7 +247,7 @@ function buildCard(d) {
   } else {
     const since = d.fresh_cross ? "cruzó en la última sesión" : d.sessions_since_cross != null ? `hace ${d.sessions_since_cross} ses` : "";
     const sess = mk("span", "sess-mini" + (d.fresh_cross ? " fresh" : ""), since);
-    sess.title = d.cross_date ? `Último cruce: ${d.cross_date}` : "Sin cruces en el historial disponible";
+    sess.title = d.cross_date ? `Último cruce: ${fechaCorta(d.cross_date)} (${haceCuanto(d.cross_date)})` : "Sin cruces en el historial disponible";
     top.append(sess, mk("span", "price", d.price.toFixed(2)));
   }
   top.append(WatchlistEdit.renderRemoveButton(() => removeTicker(t)));
@@ -536,7 +536,7 @@ function updateSelectedMetrics() {
   el.replaceChildren();
   if (!d || d.error) return;
   const crossValue = d.cross_date
-    ? `${d.cross_date} · hace ${d.sessions_since_cross} ${d.sessions_since_cross === 1 ? "sesión" : "sesiones"}`
+    ? `${fechaCorta(d.cross_date)} · hace ${d.sessions_since_cross} ${d.sessions_since_cross === 1 ? "sesión" : "sesiones"}`
     : (d.history_start ? `Sin cruce desde ${d.history_start}` : "Fuera del historial");
   const maturity = crossMaturity(d.sessions_since_cross);
   for (const [label, value, color] of [["Último precio", d.price.toFixed(2), ""],
@@ -552,7 +552,7 @@ function updateSelectedMetrics() {
     }
     el.append(item);
   }
-  document.getElementById("chart-caption").textContent = `Última barra: ${d.bar_date || "—"} · La sesión en curso puede variar. Alertas confirmadas a partir de las 17:00 de Nueva York.`;
+  document.getElementById("chart-caption").textContent = `Última barra: ${fechaCorta(d.bar_date)} · La sesión en curso puede variar. Alertas confirmadas a partir de las 17:00 de Nueva York.`;
 }
 
 function applyChartRange(count) {
@@ -574,7 +574,11 @@ async function loadAlertHistory() {
     const row = document.createElement("div"); row.className = "history-row";
     const ticker = document.createElement("strong"); ticker.textContent = a.ticker;
     const label = document.createElement("b"); label.className = a.regime; label.textContent = `${a.regime === "golden" ? "↗ Golden" : "↘ Death"} cross`;
-    const detail = document.createElement("span"); detail.textContent = `${a.cross_date} · ${a.ma_type.toUpperCase()} ${a.fast_len}/${a.slow_len} · ${a.price.toFixed(2)}`;
+    const detail = document.createElement("span");
+    const hace = haceCuanto(a.cross_date);
+    const cuando = document.createElement("b"); cuando.className = "ago"; cuando.textContent = hace;
+    detail.title = `Fecha del cruce: ${a.cross_date}`;
+    detail.append(fechaCorta(a.cross_date), ...(hace ? [" · ", cuando] : []), ` · ${a.ma_type.toUpperCase()} ${a.fast_len}/${a.slow_len} · ${a.price.toFixed(2)}`);
     row.append(ticker, label, detail); list.append(row);
   }
   document.getElementById("push-status").textContent = data.push_configured

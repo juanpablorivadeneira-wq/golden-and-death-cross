@@ -272,6 +272,21 @@ def save_alert(metrics, ma_type, fast_len, slow_len):
         return cur.rowcount > 0
 
 
+def import_alerts(items) -> int:
+    """Copia al historial alertas que vienen de otra instalación (la PC, al mudarse al NAS).
+    Conserva la fecha en que se registraron y no duplica las que ya están. Devuelve cuántas
+    entraron. No dispara notificaciones: son señales viejas, ya conocidas."""
+    nuevas = 0
+    with _lock, _connect() as conn:
+        for a in items:
+            cur = conn.execute("""INSERT OR IGNORE INTO alerts
+                (ticker,regime,cross_date,ma_type,fast_len,slow_len,price,created_at)
+                VALUES (?,?,?,?,?,?,?,?)""", (a.ticker, a.regime, a.cross_date, a.ma_type, a.fast_len,
+                a.slow_len, a.price, a.created_at or datetime.now(timezone.utc).isoformat()))
+            nuevas += cur.rowcount
+    return nuevas
+
+
 def get_alerts():
     with _lock, _connect() as conn:
         return [dict(r) for r in conn.execute("SELECT * FROM alerts ORDER BY id DESC LIMIT 100")]

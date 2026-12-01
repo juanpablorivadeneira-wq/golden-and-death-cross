@@ -259,3 +259,27 @@ def test_un_fallo_del_pe_promedio_no_tumba_la_ficha(client):
         result = client.get("/api/fundamentals/AAPL", headers=HEADERS)
     assert result.status_code == 200
     assert result.json()["blocks"][0]["metrics"][0]["compare"] is None
+
+
+def test_importar_alertas_copia_el_historial_sin_duplicar(client, tmp_db):
+    # Mudanza de la PC al NAS: se manda lo que entrega GET /api/alerts de la otra instalación.
+    viejas = [
+        {"id": 2, "ticker": "META", "regime": "golden", "cross_date": "2026-09-23", "ma_type": "ema",
+         "fast_len": 50, "slow_len": 200, "price": 744.1, "created_at": "2026-09-23T21:00:05+00:00"},
+        {"id": 9, "ticker": "NVDA", "regime": "death", "cross_date": "2026-11-18", "ma_type": "ema",
+         "fast_len": 50, "slow_len": 200, "price": 150.96, "created_at": "2026-11-18T22:00:03+00:00"},
+    ]
+    primera = client.post("/api/alerts/import", headers=HEADERS, json={"items": viejas})
+    assert primera.status_code == 200 and primera.json() == {"imported": 2, "total": 2}
+    assert client.post("/api/alerts/import", headers=HEADERS, json={"items": viejas}).json()["imported"] == 0
+    items = client.get("/api/alerts", headers=HEADERS).json()["items"]
+    assert [a["ticker"] for a in items] == ["NVDA", "META"]              # la más reciente primero
+    assert items[0]["created_at"] == "2026-11-18T22:00:03+00:00"         # conserva cuándo se registró
+
+
+def test_importar_alertas_rechaza_datos_invalidos_y_exige_clave(client, tmp_db):
+    mala = {"ticker": "nvda; DROP", "regime": "golden", "cross_date": "2026-11-18", "ma_type": "ema",
+            "fast_len": 50, "slow_len": 200, "price": 150.0}
+    assert client.post("/api/alerts/import", headers=HEADERS, json={"items": [mala]}).status_code == 422
+    assert client.post("/api/alerts/import", json={"items": []}).status_code == 401
+    assert client.get("/api/alerts", headers=HEADERS).json()["items"] == []

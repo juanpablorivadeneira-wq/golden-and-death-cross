@@ -219,6 +219,28 @@ Punto (3) de D10. Solo en pantallas de hasta 760 px; en la computadora no cambia
 - Probado en pantalla de teléfono simulada; falta verlo en un teléfono real, que será posible
   con el despliegue en el Synology.
 
+## D19 · Los ETF tienen su propia ficha (2026-11-30)
+Un ETF no tiene ventas, deuda ni márgenes propios, así que la ficha de empresa no aplica. En
+su lugar se muestra lo que lleva dentro, con datos de la gestora publicados por Yahoo
+(`funds_data`, guardado un día en `cache.db` con la clave `fondo:`):
+- Comisión anual, dividendo, P/E de la canasta, patrimonio y rendimiento (este año, 3 y 5 años).
+- Sus 10 mayores posiciones con su peso (en dorado las que ya están en la lista; se abren al
+  tocarlas) y el reparto por sectores.
+- Guía de cuatro preguntas (`guia_lectura.construir_fondo`): qué compras, en qué sectores,
+  cuánto cuesta tenerlo y qué tan caro está lo que lleva dentro. Marca la concentración: 10
+  posiciones que suman 40 % o más, o un sector con 40 % o más.
+Yahoo entrega los ratios de la canasta invertidos (ganancias ÷ precio) y la comisión en dos
+unidades distintas; `_perfil_fondo` los deja todos como fracción. La composición llega con
+retraso (último mes informado) y la ficha lo dice.
+
+## D20 · Fechas a la vista y mudanza del historial de alertas (2026-11-30)
+- Las fechas se muestran como `18-Nov-26` y el historial de alertas dice hace cuánto fue en
+  días de calendario («hace 12 días»; desde 60 días en meses y desde 2 años en años). El
+  «hace N sesiones» del último cruce sigue contando sesiones de bolsa.
+- `POST /api/alerts/import` copia el historial de otra instalación (se le manda el `items` de
+  su `GET /api/alerts`): conserva cuándo se registró cada alerta, no duplica y no notifica.
+  Sirve para mudarse de la PC al NAS sin tocar archivos de la base.
+
 ## Pendiente de decidir
 - Tema claro opcional (hay propuesta de paleta; va al final).
 - Análisis fundamental con Piotroski / Altman / DuPont (plan escrito, sin implementar; ver D11).

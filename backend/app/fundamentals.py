@@ -570,6 +570,96 @@ def _estados(t, ticker: str, force: bool) -> tuple[dict, float]:
     return estados, time.time()
 
 
+def _numero(valor) -> float | None:
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return numero if math.isfinite(numero) else None
+
+
+def _fondo(t, ticker: str, force: bool) -> tuple[dict, float]:
+    """Lo que Yahoo publica de un ETF o fondo por dentro: sus mayores posiciones, el
+    reparto por sectores y los ratios de la canasta. Vale un día, como los estados."""
+    clave = f"fondo:{ticker}"
+    if not force:
+        guardado = cache.leer(clave)
+        if guardado and time.time() - guardado[0] < VIGENCIA_ESTADOS:
+            return guardado[1], guardado[0]
+    datos = {"posiciones": [], "sectores": {}, "ratios": {}, "operacion": {}}
+    completo = False
+    try:
+        fondo = t.funds_data
+        posiciones = fondo.top_holdings
+        if posiciones is not None and not posiciones.empty:
+            datos["posiciones"] = [
+                {"symbol": str(simbolo), "name": str(fila.get("Name") or ""), "weight": _numero(fila.get("Holding Percent"))}
+                for simbolo, fila in posiciones.iterrows()]
+        datos["sectores"] = {str(k): _numero(v) for k, v in (fondo.sector_weightings or {}).items()}
+        for nombre, tabla in (("ratios", fondo.equity_holdings), ("operacion", fondo.fund_operations)):
+            if tabla is not None and not tabla.empty:
+                datos[nombre] = {str(fila): _numero(tabla.iloc[i, 0]) for i, fila in enumerate(tabla.index)}
+        completo = True
+    except Exception:  # noqa: BLE001 — sin esto la ficha del fondo sale con lo que haya en `info`
+        pass
+    # Si Yahoo falló a medias o no entregó nada (fallo pasajero) no se guarda: la ficha sale
+    # con lo que se alcanzó a leer y se reintenta en la próxima consulta.
+    if completo and (datos["posiciones"] or datos["sectores"]):
+        cache.guardar(clave, datos)
+    return datos, time.time()
+
+
+_SECTOR_ES = {
+    "technology": "Tecnología", "communication_services": "Comunicaciones", "consumer_cyclical": "Consumo cíclico",
+    "consumer_defensive": "Consumo básico", "healthcare": "Salud", "financial_services": "Financiero",
+    "industrials": "Industria", "energy": "Energía", "utilities": "Servicios públicos",
+    "realestate": "Inmobiliario", "basic_materials": "Materiales",
+}
+
+
+def _perfil_fondo(info: dict) -> dict | None:
+    """Ficha de un ETF: qué tiene dentro, cuánto cuesta y cuánto ha rendido. Todo son datos
+    publicados por la gestora vía Yahoo; pesos, comisión y rendimientos van como fracción
+    (0.18 % = 0.0018). Yahoo da los ratios de la canasta al revés (ganancias ÷ precio)."""
+    bruto = info.get("_fund")
+    if not bruto:
+        return None
+    posiciones = [p for p in bruto.get("posiciones", []) if p.get("weight")]
+    sectores = sorted(({"key": k, "name": _SECTOR_ES.get(k, k.replace("_", " ").capitalize()), "weight": v}
+                       for k, v in (bruto.get("sectores") or {}).items() if v), key=lambda s: -s["weight"])
+    if not posiciones and not sectores:
+        return None
+    ratios, operacion = bruto.get("ratios") or {}, bruto.get("operacion") or {}
+
+    def inverso(nombre):
+        valor = ratios.get(nombre)
+        return round(1 / valor, 2) if valor and valor > 0 else None
+
+    comision = operacion.get("Annual Report Expense Ratio")
+    if comision is None and _numero(info.get("netExpenseRatio")) is not None:
+        comision = info["netExpenseRatio"] / 100           # este campo viene en puntos porcentuales
+    ytd = _numero(info.get("ytdReturn"))
+    return {
+        "name": info.get("longName") or info.get("shortName"),
+        "family": info.get("fundFamily"),
+        "category": info.get("category"),
+        "expense_ratio": comision,
+        "yield": _numero(info.get("yield")),
+        "total_assets": _numero(info.get("totalAssets")),
+        "currency": info.get("currency"),
+        "pe": _numero(info.get("trailingPE")) or inverso("Price/Earnings"),
+        "pb": inverso("Price/Book"),
+        "ps": inverso("Price/Sales"),
+        "turnover": operacion.get("Annual Holdings Turnover"),
+        "returns": {"ytd": ytd / 100 if ytd is not None else None,     # en puntos porcentuales
+                    "three_year": _numero(info.get("threeYearAverageReturn")),
+                    "five_year": _numero(info.get("fiveYearAverageReturn"))},
+        "top_holdings": posiciones[:10],
+        "top_weight": round(sum(p["weight"] for p in posiciones[:10]), 4) if posiciones else None,
+        "sectors": sectores,
+    }
+
+
 def _fetch_info(ticker: str, force: bool = False) -> dict:
     import yfinance as yf
 
@@ -594,6 +684,8 @@ def _fetch_info(ticker: str, force: bool = False) -> dict:
         info["_fcf"] = (_fcf_de_la_sec(estados["fcf"], sec, estados["anual"]) if not otra_moneda else None) \
             or _a_moneda_del_resumen(estados["fcf"], info.get("operatingCashflow") if otra_moneda else None)
         info["_fetched"]["estados"] = estados_en
+    elif info.get("quoteType") in ("ETF", "MUTUALFUND"):
+        info["_fund"], info["_fetched"]["fondo"] = _fondo(t, ticker, force)
     return info
 
 
@@ -635,6 +727,8 @@ def analyze(ticker: str, force: bool = False) -> dict:
         "checks": None if is_fund else _checks(info),
         "analysts": None if is_fund else _analysts(info),
         "blocks": [] if is_fund else _build_blocks(info),
+        # Un ETF no tiene estados propios: su ficha muestra qué lleva dentro.
+        "fund": _perfil_fondo(info) if is_fund else None,
     }
     with _cache_lock:
         _cache[ticker] = (time.monotonic(), result)
@@ -647,3 +741,4 @@ def clear_cache() -> None:
         _cache.clear()
     cache.vaciar("info:")
     cache.vaciar("estados:")
+    cache.vaciar("fondo:")

@@ -253,7 +253,8 @@ function renderGuide(container, guide, ticker) {
   if (!guide || !guide.items || !guide.items.length) return;
   const art = mk("article", "guide");
   const head = mk("div", "guide-head");
-  head.append(mk("span", "checks-title", "Guía de lectura"), mk("small", null, "Seis preguntas, en este orden"));
+  const cuantas = { 4: "Cuatro", 6: "Seis" }[guide.items.length] || String(guide.items.length);
+  head.append(mk("span", "checks-title", "Guía de lectura"), mk("small", null, `${cuantas} preguntas, en este orden`));
   const list = mk("ol", "guide-list");
   for (const item of guide.items) {
     const foco = item.key === guide.focus;
@@ -267,10 +268,88 @@ function renderGuide(container, guide, ticker) {
     list.append(li);
   }
   art.append(head, list,
-    mk("p", "guide-end", `Tu conclusión: «Creo que las ganancias de ${ticker} van a … porque …». Si no puedes completar el porqué, falta información, no otro indicador.`),
-    mk("small", "checks-foot", (guide.focus ? "«Punto clave» marca la pregunta con el dato más llamativo de esta empresa. " : "")
+    mk("p", "guide-end", guide.closing || `Tu conclusión: «Creo que las ganancias de ${ticker} van a … porque …». Si no puedes completar el porqué, falta información, no otro indicador.`),
+    mk("small", "checks-foot", (guide.focus ? `«Punto clave» marca la pregunta con el dato más llamativo de ${guide.closing ? "este fondo" : "esta empresa"}. ` : "")
       + "La guía ordena los datos de esta ficha con reglas fijas: no es una calificación ni una recomendación."));
   container.append(art);
+}
+
+// Ficha de un ETF o fondo: no tiene estados financieros propios, así que se muestra lo que
+// lleva dentro (mayores posiciones y sectores), cuánto cuesta y cuánto ha rendido. Todo son
+// datos que publica la gestora (vía Yahoo); pesos y rendimientos llegan como fracción.
+function renderFund(panel, data) {
+  const f = data.fund;
+  const pct = (v, d = 2) => v == null ? "Sin dato" : `${(v * 100).toFixed(d)}%`;
+  const dinero = (v) => v == null ? "Sin dato" : `${v >= 1e12 ? (v / 1e12).toFixed(2) + "T" : v >= 1e9 ? (v / 1e9).toFixed(1) + "B" : (v / 1e6).toFixed(0) + "M"} ${f.currency || ""}`.trim();
+  const tiles = mk("section", "fund-tiles");
+  const tile = (label, value, hint) => {
+    const t = mk("article", "fund-tile");
+    t.append(mk("span", null, label), mk("strong", null, value), mk("small", null, hint));
+    tiles.append(t);
+  };
+  tile("Comisión anual", pct(f.expense_ratio), "Lo que cobra el fondo cada año");
+  tile("Dividendo", pct(f.yield), "Lo que reparte al año sobre el precio");
+  tile("P/E de la canasta", f.pe != null ? f.pe.toFixed(1) : "Sin dato", "Precio ÷ ganancias de lo que contiene");
+  tile("Patrimonio", dinero(f.total_assets), "Dinero que administra el fondo");
+  panel.append(tiles);
+
+  const r = f.returns || {};
+  const rend = mk("article", "fund-card fund-returns");
+  rend.append(mk("span", "checks-title", "Rendimiento"));
+  const fila = mk("div", "fr-row");
+  for (const [label, v] of [["Este año", r.ytd], ["3 años, por año", r.three_year], ["5 años, por año", r.five_year]]) {
+    const item = mk("div", "fr-item");
+    item.append(mk("span", null, label), mk("strong", v == null ? null : v >= 0 ? "up" : "down", v == null ? "Sin dato" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%`));
+    fila.append(item);
+  }
+  rend.append(fila, mk("small", "checks-foot", "Rendimiento pasado, con dividendos. No dice cuánto rendirá."));
+  panel.append(rend);
+
+  renderGuide(panel, data.guide, data.ticker);
+
+  const cols = mk("div", "fund-cols");
+  const enLista = new Set(state.items.map(t => t.ticker));
+  const barra = (peso, mayor) => { const b = mk("span", "fh-bar"), i = mk("i"); i.style.width = `${Math.max(2, peso / mayor * 100)}%`; b.append(i); return b; };
+
+  const pos = mk("article", "fund-card");
+  pos.append(mk("span", "checks-title", "Sus 10 mayores posiciones"));
+  const holdings = f.top_holdings || [];
+  if (!holdings.length) pos.append(mk("p", "analysts-line", "Sin el detalle de posiciones."));
+  else {
+    const mayor = Math.max(...holdings.map(h => h.weight));
+    const lista = mk("div", "fh-list");
+    for (const h of holdings) {
+      const tuya = enLista.has(h.symbol);
+      const row = mk("div", `fh-row${tuya ? " in-list" : ""}`);
+      row.append(mk("b", "fh-sym", h.symbol), mk("span", "fh-name", h.name || ""), barra(h.weight, mayor), mk("span", "fh-pct", pct(h.weight)));
+      if (tuya) {
+        row.title = "Está en tu lista: abrir su ficha";
+        const abrir = () => selectTicker(h.symbol, false);
+        row.addEventListener("click", abrir);
+        WatchlistEdit.makeFocusable(row, abrir);
+      }
+      lista.append(row);
+    }
+    pos.append(lista, mk("small", "checks-foot", `Las 10 suman ${pct(f.top_weight, 1)} del fondo. En dorado, las que ya están en tu lista.`));
+  }
+
+  const sec = mk("article", "fund-card");
+  sec.append(mk("span", "checks-title", "Reparto por sectores"));
+  const sectores = f.sectors || [];
+  if (!sectores.length) sec.append(mk("p", "analysts-line", "Sin el reparto por sectores."));
+  else {
+    const mayor = sectores[0].weight;
+    const lista = mk("div", "fh-list");
+    for (const s of sectores) {
+      const row = mk("div", "fh-row sector");
+      row.append(mk("span", "fh-name", s.name), barra(s.weight, mayor), mk("span", "fh-pct", pct(s.weight, 1)));
+      lista.append(row);
+    }
+    sec.append(lista);
+  }
+  cols.append(pos, sec);
+  panel.append(cols);
+  panel.append(mk("p", "fund-asof", "Datos de la gestora publicados por Yahoo Finance. La composición se actualiza con retraso (suele ser la del último mes informado)."));
 }
 
 // Precio objetivo a 12 meses: el promedio, el más alto y el más bajo de los que publican los
@@ -419,19 +498,22 @@ function renderDetail(data) {
   }
   const head = document.createElement("div"); head.className = "fund-detail-head";
   const h2 = document.createElement("h2"); h2.textContent = data.ticker;
-  const sub = document.createElement("span"); sub.textContent = [data.sector, data.industry].filter(Boolean).join(" · ") || data.quote_type;
+  const sub = document.createElement("span");
+  sub.textContent = (data.fund ? [data.fund.name, data.fund.category] : [data.sector, data.industry]).filter(Boolean).join(" · ") || data.quote_type;
   head.append(h2, sub); panel.append(head);
   // De cuándo es lo que se ve: el resumen (precio, ratios, analistas) se renueva con el
   // mercado; los estados financieros, una vez al día.
   const cuando = (iso) => iso ? new Date(iso).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
   const partes = [["Precio, ratios y analistas", cuando(data.as_of && data.as_of.info)],
-                  ["Estados financieros", cuando(data.as_of && data.as_of.estados)]].filter(p => p[1]);
+                  ["Estados financieros", cuando(data.as_of && data.as_of.estados)],
+                  ["Composición del fondo", cuando(data.as_of && data.as_of.fondo)]].filter(p => p[1]);
   if (partes.length) {
     const asOf = document.createElement("p"); asOf.className = "fund-asof";
     asOf.textContent = "Consultado · " + partes.map(p => `${p[0]}: ${p[1]}`).join(" · ");
     panel.append(asOf);
   }
 
+  if (data.is_fund && data.fund) { renderFund(panel, data); return; }
   if (data.is_fund) {
     const note = document.createElement("div"); note.className = "empty";
     note.textContent = `${data.ticker} es un ${data.quote_type === "ETF" ? "ETF" : "fondo"}, no una empresa — el análisis fundamental no aplica.`;

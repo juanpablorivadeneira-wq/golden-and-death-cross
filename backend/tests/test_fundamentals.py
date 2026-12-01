@@ -557,3 +557,51 @@ def test_liquidez_baja_es_amarilla_donde_es_normal_del_negocio():
     assert color(revisar(ticker="COL10", currentRatio=0.99), "currentRatio") == "yellow"      # caso AMZN
     assert color(revisar(ticker="COL11", currentRatio=0.6), "currentRatio") == "red"
     assert color(revisar(ticker="COL12", sector="Utilities", currentRatio=0.53), "currentRatio") == "yellow"
+
+
+# ── ETF y fondos ─────────────────────────────────────────────────────────────
+
+def info_etf(**cambios):
+    base = {
+        "quoteType": "ETF", "longName": "Invesco QQQ Trust", "fundFamily": "Invesco", "category": "Large Growth",
+        "currentPrice": 650.0, "currency": "USD", "trailingPE": 27.1, "yield": 0.0045, "totalAssets": 463.8e9,
+        "netExpenseRatio": 0.18, "ytdReturn": 12.8, "threeYearAverageReturn": 0.1937, "fiveYearAverageReturn": 0.1138,
+        "_fund": {
+            "posiciones": [{"symbol": s, "name": s + " Inc", "weight": w} for s, w in
+                           [("AAPL", 0.0816), ("NVDA", 0.08), ("MSFT", 0.0629), ("MU", 0.0447), ("AMZN", 0.0421),
+                            ("AMD", 0.0369), ("TSLA", 0.0341), ("META", 0.0297), ("WMT", 0.0269), ("GOOGL", 0.0266),
+                            ("COST", 0.02)]],
+            "sectores": {"technology": 0.58, "communication_services": 0.11, "realestate": 0.0, "healthcare": 0.048},
+            "ratios": {"Price/Earnings": 0.03516, "Price/Book": 0.1146, "Price/Sales": 0.16675},
+            "operacion": {"Annual Report Expense Ratio": 0.0018, "Annual Holdings Turnover": 0.08},
+        },
+    }
+    base.update(cambios)
+    return base
+
+
+def test_la_ficha_de_un_etf_muestra_lo_que_lleva_dentro():
+    with patch.object(fundamentals, "_fetch_info", return_value=info_etf()):
+        result = fundamentals.analyze("QQQ1")
+    fondo = result["fund"]
+    assert result["is_fund"] is True and result["blocks"] == [] and result["checks"] is None
+    assert [p["symbol"] for p in fondo["top_holdings"]][:3] == ["AAPL", "NVDA", "MSFT"]
+    assert len(fondo["top_holdings"]) == 10                                   # solo las diez mayores
+    assert fondo["top_weight"] == pytest.approx(0.4655, abs=1e-4)
+    assert [s["name"] for s in fondo["sectors"]] == ["Tecnología", "Comunicaciones", "Salud"]   # sin los de peso cero
+    assert fondo["expense_ratio"] == 0.0018 and fondo["yield"] == 0.0045
+    assert fondo["pe"] == 27.1
+    assert fondo["pb"] == pytest.approx(8.73, abs=0.01)                        # Yahoo lo da invertido
+    assert fondo["returns"] == {"ytd": pytest.approx(0.128), "three_year": 0.1937, "five_year": 0.1138}
+
+
+def test_comision_del_resumen_si_falta_la_del_informe_y_etf_sin_datos_no_tiene_ficha():
+    info = info_etf()
+    info["_fund"]["operacion"] = {}
+    with patch.object(fundamentals, "_fetch_info", return_value=info):
+        assert fundamentals.analyze("QQQ2")["fund"]["expense_ratio"] == pytest.approx(0.0018)
+    with patch.object(fundamentals, "_fetch_info", return_value={"quoteType": "ETF"}):
+        assert fundamentals.analyze("QQQ3")["fund"] is None
+    vacio = info_etf(_fund={"posiciones": [], "sectores": {}, "ratios": {}, "operacion": {}})
+    with patch.object(fundamentals, "_fetch_info", return_value=vacio):
+        assert fundamentals.analyze("QQQ4")["fund"] is None

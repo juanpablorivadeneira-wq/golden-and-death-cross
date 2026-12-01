@@ -401,6 +401,7 @@ body.cross .card:focus-visible{outline:2px solid var(--gold);outline-offset:-2px
 .pc-top .sess-mini{font-size:10.5px;color:var(--muted);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pc-top .sess-mini.fresh{color:var(--gold);font-weight:600}
 .card.state-death .pc-top .sess-mini.fresh{color:var(--death)}
+.history-row span .ago{color:var(--text);font-weight:600}
 .pc-top .price{margin-left:auto;font:13px var(--mono)}
 .pc-top .retry{margin-left:auto}
 .pc-top .remove{align-self:center;margin-left:6px;padding:0 6px;height:16px;line-height:14px}
@@ -458,6 +459,36 @@ body.cross .card:focus-visible{outline:2px solid var(--gold);outline-offset:-2px
 .an-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px}
 .an-legend b{color:var(--text);font-weight:600}
 .an-legend .buy i{background:#72c8a6}.an-legend .hold i{background:#6b7a8a}.an-legend .sell i{background:#ee8791}
+/* Ficha de un ETF: cuatro datos arriba, rendimiento, y dos listas con barra (posiciones y sectores). */
+.fund-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0 12px}
+.fund-tile,.fund-card{border:1px solid var(--line);border-radius:9px;background:#141e28;padding:11px 14px}
+.fund-tile span{display:block;font-size:10.5px;color:var(--muted)}
+.fund-tile strong{display:block;margin-top:4px;font:600 19px var(--mono)}
+.fund-tile small{display:block;margin-top:3px;font-size:10px;line-height:1.35;color:var(--muted)}
+.fund-returns{margin:0 0 12px}
+.fr-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.fr-item span{display:block;font-size:10.5px;color:var(--muted)}
+.fr-item strong{font:600 17px var(--mono)}
+.fr-item strong.up{color:#72c8a6}.fr-item strong.down{color:#ee8791}
+.fund-cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px;margin:0 0 4px}
+.fh-list{margin-top:8px}
+.fh-row{display:grid;grid-template-columns:54px minmax(0,1fr) 76px 54px;align-items:center;gap:8px;padding:6px 4px;border-radius:5px;font-size:12px}
+.fh-row.sector{grid-template-columns:minmax(0,1fr) 64px 46px}
+.fh-row.sector .fh-name{white-space:normal;line-height:1.3}
+.fh-sym{font:600 12px var(--mono)}
+.fh-name{color:#b6c2cf;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh-bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden}
+.fh-bar i{display:block;height:100%;border-radius:3px;background:#7fb2e6}
+.fh-pct{font:12px var(--mono);text-align:right}
+.fh-row.in-list{cursor:pointer}
+.fh-row.in-list .fh-sym{color:var(--gold)}
+.fh-row.in-list:hover{background:#ffffff0a}
+@container (max-width:620px){
+  .fund-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .fund-cols{grid-template-columns:minmax(0,1fr)}
+  .fh-row{grid-template-columns:50px minmax(0,1fr) 56px 52px}
+  .fh-row.sector{grid-template-columns:minmax(0,1fr) 56px 52px}
+}
 /* Guía de lectura: seis preguntas numeradas; la que conviene mirar primero va resaltada. */
 .guide{border:1px solid var(--line);border-radius:9px;background:#141e28;padding:12px 14px;margin:0 0 12px}
 .guide-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}

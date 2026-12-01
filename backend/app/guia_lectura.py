@@ -163,11 +163,84 @@ def _analistas(analistas, precio):
     return (MIRAR if veces >= 2.5 else NORMAL), frase
 
 
+def _armar(respuestas, cierre=None) -> dict:
+    items = [{"n": i, "key": clave, "question": pregunta, "reading": lectura, "level": nivel}
+             for i, (clave, pregunta, (nivel, lectura)) in enumerate(respuestas, 1)]
+    mayor = max(item["level"] for item in items)
+    foco = next(item["key"] for item in items if item["level"] == mayor) if mayor > NORMAL else None
+    guia = {"items": items, "focus": foco}
+    if cierre:
+        guia["closing"] = cierre
+    return guia
+
+
+# ── ETF y fondos: lo que importa es qué llevan dentro y cuánto cuestan ──────────────────
+
+def _fondo_contenido(fondo):
+    posiciones, peso = fondo.get("top_holdings") or [], fondo.get("top_weight")
+    if not posiciones or not peso:
+        return NORMAL, "Sin el detalle de sus posiciones: no se puede ver qué lleva dentro."
+    mayores = ", ".join(p["symbol"] for p in posiciones[:3])
+    base = f"Sus 10 mayores posiciones suman {_pct(peso)} del fondo"
+    if peso >= 0.40:
+        return MIRAR, f"{base}: está concentrado. Lo que pase con {mayores} pesa mucho más que el resto."
+    if peso >= 0.20:
+        return NORMAL, f"{base}: reparto intermedio, con {mayores} a la cabeza."
+    return NORMAL, f"{base}: muy repartido. Ninguna empresa lo mueve por sí sola."
+
+
+def _fondo_sectores(fondo):
+    sectores = fondo.get("sectors") or []
+    if not sectores:
+        return NORMAL, "Sin el reparto por sectores."
+    mayor = sectores[0]
+    if mayor["weight"] >= 0.40:
+        return MIRAR, (f"{_pct(mayor['weight'])} está en {mayor['name'].lower()}: más que «el mercado», "
+                       "es una apuesta a ese sector. Si ya tienes acciones de ese sector, se suman.")
+    segundo = f" y {sectores[1]['name'].lower()} ({_pct(sectores[1]['weight'])})" if len(sectores) > 1 else ""
+    return NORMAL, f"Repartido: lo que más pesa es {mayor['name'].lower()} ({_pct(mayor['weight'])}){segundo}."
+
+
+def _fondo_costo(fondo):
+    comision = fondo.get("expense_ratio")
+    if comision is None:
+        return NORMAL, "Sin dato de la comisión anual."
+    base = f"Comisión de {comision * 100:.2f}% al año: {comision * 1000:.2f} por cada 1000 invertidos, se gane o se pierda"
+    if comision > 0.006:
+        return MIRAR, f"{base}. Es alta para un ETF: compárala con fondos parecidos."
+    if comision > 0.002:
+        return NORMAL, f"{base}. Está en la zona media."
+    return NORMAL, f"{base}. Es baja."
+
+
+def _fondo_precio(fondo):
+    pe = fondo.get("pe")
+    if not pe:
+        return NORMAL, "Sin P/E de la canasta."
+    return NORMAL, (f"P/E de la canasta {pe:.1f}: pagas {pe:.0f} veces lo que ganan en un año las empresas que contiene. "
+                    "Es un promedio: dentro hay empresas mucho más caras y más baratas.")
+
+
+def construir_fondo(fondo: dict) -> dict:
+    """Cuatro preguntas para un ETF o fondo. Mismo formato que `construir`."""
+    return _armar([
+        ("contenido", "¿Qué estás comprando?", _fondo_contenido(fondo)),
+        ("sectores", "¿En qué sectores está?", _fondo_sectores(fondo)),
+        ("costo", "¿Cuánto pagas por tenerlo?", _fondo_costo(fondo)),
+        ("precio", "¿Qué tan caro está lo que lleva dentro?", _fondo_precio(fondo)),
+    ], "Un ETF no se analiza como una empresa: lo que decides es si quieres esa canasta, con ese reparto y a ese costo.")
+
+
 def construir(ficha: dict) -> dict | None:
     """Devuelve {"items": [...], "focus": clave o None}. Cada ítem: n, key, question, reading
     y level (0 normal, 1 para mirar, 2 lo que decide). `focus` es la pregunta por la que
-    conviene empezar: la de mayor nivel y, si empatan, la primera en el orden de lectura."""
-    if ficha.get("error") or ficha.get("is_fund") or not ficha.get("blocks"):
+    conviene empezar: la de mayor nivel y, si empatan, la primera en el orden de lectura.
+    Para un ETF o fondo las preguntas son otras (`construir_fondo`)."""
+    if ficha.get("error"):
+        return None
+    if ficha.get("fund"):
+        return construir_fondo(ficha["fund"])
+    if ficha.get("is_fund") or not ficha.get("blocks"):
         return None
     metricas = _metricas(ficha)
 
@@ -188,8 +261,4 @@ def construir(ficha: dict) -> dict | None:
         ("mercado", "¿Qué está suponiendo el mercado?", _mercado(v, comparacion, sector, ficha.get("industry"))),
         ("analistas", "¿Qué tan de acuerdo están los analistas?", _analistas(ficha.get("analysts"), ficha.get("price"))),
     ]
-    items = [{"n": i, "key": clave, "question": pregunta, "reading": lectura, "level": nivel}
-             for i, (clave, pregunta, (nivel, lectura)) in enumerate(respuestas, 1)]
-    mayor = max(item["level"] for item in items)
-    foco = next(item["key"] for item in items if item["level"] == mayor) if mayor > NORMAL else None
-    return {"items": items, "focus": foco}
+    return _armar(respuestas)

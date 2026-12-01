@@ -1,7 +1,23 @@
 """Modelos de dominio (pydantic) compartidos entre routers y motor."""
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class AlertaImportada(BaseModel):
+    """Una alerta del historial de otra instalación, tal como la entrega GET /api/alerts."""
+    ticker: str = Field(pattern=r"^[A-Z0-9.\-]{1,10}$")
+    regime: Literal["golden", "death"]
+    cross_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    ma_type: Literal["ema", "sma"]
+    fast_len: int = Field(gt=0, le=1000)
+    slow_len: int = Field(gt=0, le=1000)
+    price: float = Field(gt=0)
+    created_at: Optional[str] = Field(default=None, max_length=40)
+
+
+class ImportarAlertas(BaseModel):
+    items: list[AlertaImportada] = Field(max_length=500)
 
 
 class Bar(BaseModel):
