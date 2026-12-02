@@ -2,9 +2,11 @@
 # Las imágenes las construye GitHub Actions en cada push a main y son públicas.
 # Las claves van en un archivo `.env` junto a este (ver .env.example): AUTH_TOKEN es
 # obligatorio; las VAPID solo hacen falta para las notificaciones.
+# Para actualizar: Container Manager → Proyecto → cross-monitor → Acción → Compilar.
 services:
   backend:
     image: ghcr.io/juanpablorivadeneira-wq/cross-monitor-backend:latest
+    pull_policy: always      # al reconstruir el proyecto se baja la versión más reciente
     restart: unless-stopped
     environment:
       AUTH_TOKEN: ${AUTH_TOKEN:?Falta AUTH_TOKEN en el archivo .env}
@@ -31,6 +33,7 @@ services:
 
   frontend:
     image: ghcr.io/juanpablorivadeneira-wq/cross-monitor-frontend:latest
+    pull_policy: always      # al reconstruir el proyecto se baja la versión más reciente
     restart: unless-stopped
     # Único puerto expuesto: se abre en http://IP-DEL-NAS:8081 (y ahí apuntaría un túnel
     # o proxy inverso para entrar desde fuera de casa). PUERTO lo cambia si 8081 está ocupado.
